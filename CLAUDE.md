@@ -23,6 +23,8 @@ Full plan and stack (read for anything not covered here):
     public/host.html   Camera host. Runs in Chrome/Edge on the PC at http://localhost:8080/host.html.
     public/pay.html    Mock e-wallet page opened by the customer's phone from the payment QR (/pay/<code>).
     public/vendor/qrcode.js  qrcode-generator (MIT). Global `qrcode(typeNumber, ecl)`; used for real QR codes.
+    test/camera-link.py  Headless Playwright check of the camera link (host reload, server restart, unplug,
+                       drop mid-shoot). Run it after touching server.js / host.html / connectHost().
     README.md          Setup/run instructions for humans — keep it in sync with behaviour changes.
 
 Run: `npm install && npm start` → http://localhost:8080. Host page must stay open while booths are in use.
@@ -35,15 +37,28 @@ Run: `npm install && npm start` → http://localhost:8080. Host page must stay o
 
 - Tablet browsers cannot see the PC's cameras; the host page opens them with getUserMedia and streams one
   per tablet. `server.js` only relays messages; media goes PC → tablet directly on the LAN (no STUN/TURN).
-- Message types: `host-hello`, `tablet-hello{booth}`, `booths`, `set-booths`, `tablet-joined/left`,
-  `offer`, `answer`, `ice-host`, `ice-tablet`, `capture`, `capture-result{image}`, `no-host`, `no-camera`.
+- Message types: `host-hello`, `tablet-hello{booth}` → `hello-ok{tabletId,host}`, `booths`, `set-booths`,
+  `tablet-joined{tabletId,booth,link?}/tablet-left`, `host-online`, `offer`, `answer`, `ice-host`, `ice-tablet`,
+  `reoffer` (tablet → host: my peer connection died, send a new offer), `link{state}` (tablet → host: status
+  board), `capture{reqId}`, `capture-result{reqId,image}`, `no-host`, `no-camera`, `hb` (server → all, every 5 s).
+- Link hardening (v0.3): server pings every 5 s and drops silent sockets; pages have a 15 s watchdog and
+  reconnect with 1 s → 10 s backoff. Host reload: server re-sends `host-online` + `tablet-joined` for every
+  tablet, host re-opens cameras from `booths.json` and re-offers. Camera `ended` → `no-camera` to that booth,
+  retry every 8 s + on `devicechange`; if the deviceId changed, re-link by remembered label (localStorage
+  `boothLabels`) and save. Tablet `cam.state` ∈ offline · no-host · connecting · live · no-camera, shown in the
+  corner badge (dot colour) and staff menu, reported to the host via `link`. Shoot screen pauses on a drop
+  ("Reconnecting camera…", `waitForLink`, 20 s cap, then falls back for the rest of that sequence).
 - Payment messages (tablet↔server): `payment-create{amount,copies}` → `payment-created{code,url,qrText?,
   amount,expiresAt}`; `payment-paid{code,via}`; `payment-expired{code}`; `payment-mark-paid{code}` (staff);
   `payment-cancel{code}`. HTTP: `GET /pay/<code>` (pay.html), `GET /api/pay/<code>`, `POST /api/pay/<code>/confirm`.
   Provider is `mock` today; real QRIS = gateway string in `qrText` + webhook → `markPaid(code,'qris')`.
   Payment URL is built from the tablet's `Host` header so the phone reaches the same address.
-- Shutter: tablet sends `capture`; host draws the camera's native frame (e.g. 1920×1080) to a canvas and
-  returns a JPEG data URL. Tablet falls back to a frame of the live stream after 1.5 s, then to a placeholder.
+- Shutter: tablet sends `capture{reqId}`; host draws the camera's native frame (e.g. 1920×1080) to a canvas and
+  returns a JPEG data URL. Tablet falls back to a frame of the live stream after 3 s, then to a placeholder.
+  `reqId` stops a late reply from landing on the next shot; the source is logged per shot (`shot.source`).
+- Framing: viewfinder is an exact 3:2 crop matching capture (the arch mask was dropped from the viewfinder);
+  shot strip and pick tiles are 3:2; pick tiles are numbered (#n) with frame-position badges on placed ones;
+  Selesai/retake buttons are anchored; the printer status label lives in the staff menu.
 - If `index.html` is opened as a plain file (no server), it uses the device's own webcam (`REMOTE=false`).
 - The host page is the seed of the "booth agent" from the plan: an agent here means a local background
   program that drives hardware (camera, printer) on behalf of the tablet — NOT an AI agent.
@@ -63,6 +78,7 @@ Design decisions already made — do not undo without asking:
 - The shoot countdown never starts by itself: user taps first. Default one tap starts the sequence;
   staff toggle `tapEveryShot` requires a tap per photo.
 - Preview is mirrored (CSS `scaleX(-1)`); captures are NOT mirrored so prints read correctly.
+  OPEN QUESTION: whether prints should be mirrored too (some Korean booths do). Decide before hot-folder printing.
 - Payment happens right after Copies, before shooting (pay before you shoot; Korean-booth convention).
   Expiry goes to the Error screen with a Back button. Review shows a "Lunas · QRIS/kasir" line.
 - Frames are data: `LAYOUTS` (slot rects at 300 dpi: strips 600×1800, cards 1200×1800), `THEMES`, `FRAMES`.
@@ -97,7 +113,7 @@ generic dashboard styling.
 
 ## Next steps (in order)
 
-1. Harden the camera link: reconnect when host reloads, show host/tablet status on both ends, log latency.
+1. ~~Harden the camera link~~ — done in v0.3 (see Architecture). Remaining: nothing blocking; DSLR later.
 2. Sessions: SQLite on the server (`session` state machine: idle→configuring→shooting→picking→reviewing→
    printing→done|failed), so a tablet crash or power cut can resume/reprint from the staff menu.
 3. Printing: server writes `print.jpg` per copy into a configurable hot folder; staff Reprint uses the DB.

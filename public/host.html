@@ -19,6 +19,9 @@ h1{font-size:30px;font-weight:700}
 .booth h2{font-size:22px}
 .booth .tab{font-size:14px;color:var(--soft);background:var(--cream);padding:4px 10px;border-radius:999px}
 .booth .tab.on{background:var(--mint);color:var(--ink)}
+.booth .tab.warn{background:#FFE29A;color:var(--ink)}
+.booth .meta{font-size:13px;color:var(--soft);margin-top:8px;line-height:1.5;min-height:38px}
+.booth .meta b{color:var(--ink);font-weight:600}
 .view{aspect-ratio:3/2;background:var(--ink);border-radius:14px;overflow:hidden;display:grid;place-items:center;color:#fff;font-size:15px}
 .view video{width:100%;height:100%;object-fit:cover;display:block}
 select{width:100%;margin-top:12px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--blush-2);background:#fff}
@@ -52,23 +55,36 @@ const log = (...a) => { logEl.textContent = `${new Date().toLocaleTimeString()} 
 let ws, booths = {}, devices = [];
 const streams = {};   // booth -> MediaStream
 const pcs = {};       // tabletId -> { pc, booth }
-const tabletBooth = {}; // tabletId -> booth
+let tabletBooth = {}; // tabletId -> booth
+let tabletLink = {};  // tabletId -> link state reported by the tablet (live / connecting / no-camera / …)
+const lastShot = {};  // booth -> { at, w, h, ms }
+const camErr = {};    // booth -> last getUserMedia error text (to avoid log spam on retry)
+let wd = null;        // watchdog: server must say something (at least `hb`) every 15 s
 
 // ---- server link ----
+let retryMs = 1000;
 function connect(){
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-  ws.onopen = () => { send({ type: 'host-hello' }); setStatus(true, 'Connected to server · waiting for tablets'); };
-  ws.onclose = () => { setStatus(false, 'Server offline · retrying'); setTimeout(connect, 2000); };
+  ws.onopen = () => {
+    retryMs = 1000;
+    // fresh start: the server re-introduces every tablet after host-hello, so drop stale peers/ids
+    Object.keys(pcs).forEach(closePeer); tabletBooth = {}; tabletLink = {};
+    send({ type: 'host-hello' }); setStatus(true, 'Connected to server · waiting for tablets'); bumpWatchdog();
+  };
+  ws.onclose = () => { clearTimeout(wd); setStatus(false, `Server offline · retrying in ${retryMs / 1000}s`); markTablets(); setTimeout(connect, retryMs); retryMs = Math.min(retryMs * 2, 10000); };
   ws.onmessage = async e => {
-    const m = JSON.parse(e.data);
+    const m = JSON.parse(e.data); bumpWatchdog();
     if (m.type === 'booths') { booths = m.booths; renderGrid(); await openAssigned(); }
-    if (m.type === 'tablet-joined') { tabletBooth[m.tabletId] = m.booth; markTablets(); await offerTo(m.tabletId, m.booth); }
-    if (m.type === 'tablet-left') { closePeer(m.tabletId); delete tabletBooth[m.tabletId]; markTablets(); }
-    if (m.type === 'answer') { const p = pcs[m.tabletId]; if (p) await p.pc.setRemoteDescription(m.sdp); }
+    if (m.type === 'tablet-joined') { tabletBooth[m.tabletId] = m.booth; if (m.link) tabletLink[m.tabletId] = m.link; markTablets(); await offerTo(m.tabletId, m.booth); }
+    if (m.type === 'tablet-left') { closePeer(m.tabletId); delete tabletBooth[m.tabletId]; delete tabletLink[m.tabletId]; markTablets(); }
+    if (m.type === 'link') { tabletLink[m.tabletId] = m.state; markTablets(); }
+    if (m.type === 'reoffer') { log(`tablet #${m.tabletId}: asked for a new offer`); await offerTo(m.tabletId, m.booth); }
+    if (m.type === 'answer') { const p = pcs[m.tabletId]; if (p) await p.pc.setRemoteDescription(m.sdp).catch(err => log(`tablet #${m.tabletId}: bad answer —`, err.message)); }
     if (m.type === 'ice-tablet') { const p = pcs[m.tabletId]; if (p) p.pc.addIceCandidate(m.candidate).catch(() => {}); }
-    if (m.type === 'capture') captureFor(m.tabletId, m.booth);
+    if (m.type === 'capture') captureFor(m.tabletId, m.booth, m.reqId);
   };
 }
+function bumpWatchdog(){ clearTimeout(wd); wd = setTimeout(() => { log('no heartbeat from server for 15 s — reconnecting'); try { ws.close(); } catch {} }, 15000); }
 const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 function setStatus(ok, text){ $('#dot').classList.toggle('ok', ok); $('#statusText').textContent = text; }
 
@@ -85,22 +101,44 @@ async function listDevices(){
   $('#camCount').textContent = `${devices.length} camera${devices.length === 1 ? '' : 's'} found`;
   log(`${devices.length} camera(s):`, devices.map(d => d.label || d.deviceId.slice(0, 8)).join(' | '));
 }
-navigator.mediaDevices.addEventListener?.('devicechange', async () => { await listDevices(); renderGrid(); });
+navigator.mediaDevices.addEventListener?.('devicechange', async () => { await listDevices(); renderGrid(); setTimeout(openAssigned, 1500); }); // Windows re-enumerates a re-plugged camera a moment later
+setInterval(openAssigned, 8000); // keep trying booths whose assigned camera is missing (unplugged, in use by another app)
 
+// Camera labels are remembered per booth (localStorage) so that if Windows hands out a new deviceId for the
+// same camera (driver reinstall, some reboots), the booth can be re-linked by label instead of by hand.
+const labels = JSON.parse(localStorage.getItem('boothLabels') || '{}');   // booth -> camera label
+function rememberLabel(booth, devId){ const d = devices.find(x => x.deviceId === devId); if (d?.label) { labels[booth] = d.label; localStorage.setItem('boothLabels', JSON.stringify(labels)); } }
+let opening = false;
 async function openAssigned(){
-  for (const [booth, devId] of Object.entries(booths)) {
-    if (!devId) { closeStream(booth); continue; }
-    if (streams[booth] && streams[booth].getVideoTracks()[0]?.getSettings().deviceId === devId) continue;
-    closeStream(booth);
-    try {
-      streams[booth] = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: devId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
-      const v = document.getElementById('v' + booth); if (v) { v.srcObject = streams[booth]; v.play().catch(() => {}); }
-      const st = streams[booth].getVideoTracks()[0].getSettings();
-      log(`booth ${booth}: camera open ${st.width}x${st.height}@${st.frameRate}`);
-      // (re)offer to every tablet sitting in this booth
-      for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) await offerTo(+tid, booth);
-    } catch (e) { log(`booth ${booth}: could not open camera —`, e.message); }
+  if (opening) return; opening = true;
+  try { for (const booth of Object.keys(booths)) await openBooth(booth); } finally { opening = false; }
+}
+async function openBooth(booth){
+  const devId = booths[booth];
+  if (!devId) { closeStream(booth); renderMeta(booth); return; }
+  if (streams[booth] && streams[booth].getVideoTracks()[0]?.getSettings().deviceId === devId) return;
+  closeStream(booth);
+  try {
+    streams[booth] = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: devId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
+  } catch (e) {
+    // deviceId no longer valid? try to find the same camera by its remembered label
+    if (!devices.length) await listDevices().catch(() => {});
+    const alt = labels[booth] && devices.find(d => d.label === labels[booth] && d.deviceId !== devId && !Object.values(booths).includes(d.deviceId));
+    if (alt) { log(`booth ${booth}: deviceId changed, re-linked by label "${alt.label}"`); booths[booth] = alt.deviceId; send({ type: 'set-booths', booths }); renderGrid(); return openBooth(booth); }
+    const msg = `${e.name || 'Error'}${e.message ? ': ' + e.message : ''}`;
+    if (camErr[booth] !== msg) { camErr[booth] = msg; log(`booth ${booth}: could not open camera — ${msg}`); renderMeta(booth); }
+    return;
   }
+  const v = document.getElementById('v' + booth); if (v) { v.srcObject = streams[booth]; v.play().catch(() => {}); }
+  const track = streams[booth].getVideoTracks()[0]; const st = track.getSettings();
+  log(`booth ${booth}: camera open ${st.width}x${st.height}@${st.frameRate}`); delete camErr[booth]; rememberLabel(booth, devId); renderMeta(booth);
+  track.onended = () => {            // camera unplugged or grabbed by another app
+    if (streams[booth]?.getVideoTracks()[0] !== track) return;
+    log(`booth ${booth}: camera stopped (unplugged?) — tablets told, will retry`); closeStream(booth); renderMeta(booth);
+    for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) { closePeer(+tid); send({ type: 'no-camera', tabletId: +tid }); }
+  };
+  // (re)offer to every tablet sitting in this booth
+  for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) await offerTo(+tid, booth);
 }
 function closeStream(booth){ if (streams[booth]) { streams[booth].getTracks().forEach(t => t.stop()); delete streams[booth]; const v = document.getElementById('v' + booth); if (v) v.srcObject = null; } }
 
@@ -113,20 +151,28 @@ async function offerTo(tabletId, booth){
   pcs[tabletId] = { pc, booth };
   stream.getVideoTracks().forEach(t => pc.addTrack(t, stream));
   pc.onicecandidate = ev => { if (ev.candidate) send({ type: 'ice-host', tabletId, candidate: ev.candidate }); };
-  pc.onconnectionstatechange = () => log(`tablet #${tabletId}: ${pc.connectionState}`);
+  pc.onconnectionstatechange = () => {
+    log(`tablet #${tabletId}: ${pc.connectionState}`);
+    if (pcs[tabletId]?.pc !== pc) return;
+    if (pc.connectionState === 'failed') setTimeout(() => { if (pcs[tabletId]?.pc === pc && tabletBooth[tabletId]) offerTo(tabletId, tabletBooth[tabletId]); }, 1000);
+    if (pc.connectionState === 'disconnected') setTimeout(() => { if (pcs[tabletId]?.pc === pc && pc.connectionState === 'disconnected' && tabletBooth[tabletId]) { log(`tablet #${tabletId}: still disconnected — re-offering`); offerTo(tabletId, tabletBooth[tabletId]); } }, 3000);
+  };
   const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
   send({ type: 'offer', tabletId, sdp: pc.localDescription });
 }
 function closePeer(tabletId){ if (pcs[tabletId]) { pcs[tabletId].pc.close(); delete pcs[tabletId]; } }
 
 // ---- full-resolution still for a capture request ----
-async function captureFor(tabletId, booth){
+async function captureFor(tabletId, booth, reqId){
+  const t0 = performance.now();
   const v = document.getElementById('v' + booth);
-  if (!v || !v.videoWidth) { send({ type: 'capture-result', tabletId, image: null }); return; }
+  if (!v || !v.videoWidth) { send({ type: 'capture-result', tabletId, reqId, image: null }); log(`booth ${booth}: capture requested but no live video`); return; }
   const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0);
-  send({ type: 'capture-result', tabletId, image: c.toDataURL('image/jpeg', 0.92) });
-  log(`booth ${booth}: still captured ${c.width}x${c.height} for tablet #${tabletId}`);
+  send({ type: 'capture-result', tabletId, reqId, image: c.toDataURL('image/jpeg', 0.92) });
+  const ms = Math.round(performance.now() - t0);
+  lastShot[booth] = { at: new Date(), w: c.width, h: c.height, ms }; renderMeta(booth);
+  log(`booth ${booth}: still ${c.width}x${c.height} for tablet #${tabletId} in ${ms} ms`);
 }
 
 // ---- UI ----
@@ -137,18 +183,34 @@ function renderGrid(){
     const opts = ['<option value="">— no camera —</option>'].concat(devices.map(d => `<option value="${d.deviceId}" ${booths[booth] === d.deviceId ? 'selected' : ''}>${d.label || 'Camera ' + d.deviceId.slice(0, 6)}</option>`)).join('');
     el.innerHTML = `<header><h2>Booth ${booth}</h2><span class="tab" id="t${booth}">no tablet</span></header>
       <div class="view"><video id="v${booth}" autoplay playsinline muted></video></div>
-      <select id="s${booth}">${opts}</select>`;
-    g.appendChild(el);
-    el.querySelector('select').onchange = e => { booths[booth] = e.target.value || null; $('#save').disabled = false; };
+      <select id="s${booth}">${opts}</select>
+      <div class="meta" id="m${booth}"></div>`;
+    g.appendChild(el); renderMeta(booth);
+    el.querySelector('select').onchange = e => { booths[booth] = e.target.value || null; if (booths[booth]) rememberLabel(booth, booths[booth]); $('#save').disabled = false; };
     if (streams[booth]) { const v = el.querySelector('video'); v.srcObject = streams[booth]; }
   });
   markTablets();
 }
+const LINK_LABEL = { live: 'live', connecting: 'connecting…', 'no-camera': 'no camera', 'no-host': 'waiting', offline: 'offline', off: 'camera off (staff)' };
 function markTablets(){
-  const counts = {}; Object.values(tabletBooth).forEach(b => counts[b] = (counts[b] || 0) + 1);
-  Object.keys(booths).forEach(b => { const t = document.getElementById('t' + b); if (t) { t.textContent = counts[b] ? `${counts[b]} tablet${counts[b] > 1 ? 's' : ''} live` : 'no tablet'; t.classList.toggle('on', !!counts[b]); } });
-  const n = Object.keys(tabletBooth).length;
-  if (ws && ws.readyState === 1) setStatus(true, n ? `Connected · ${n} tablet${n > 1 ? 's' : ''} streaming` : 'Connected to server · waiting for tablets');
+  Object.keys(booths).forEach(b => {
+    const t = document.getElementById('t' + b); if (!t) return;
+    const ids = Object.keys(tabletBooth).filter(id => tabletBooth[id] === b);
+    if (!ids.length) { t.textContent = 'no tablet'; t.className = 'tab'; return; }
+    const states = ids.map(id => tabletLink[id] || 'connecting');
+    const allLive = states.every(s => s === 'live');
+    t.textContent = `${ids.length} tablet${ids.length > 1 ? 's' : ''} · ${allLive ? 'live' : states.map(s => LINK_LABEL[s] || s).join(', ')}`;
+    t.className = 'tab ' + (allLive ? 'on' : 'warn');
+  });
+  const n = Object.keys(tabletBooth).length, live = Object.values(tabletLink).filter(s => s === 'live').length;
+  if (ws && ws.readyState === 1) setStatus(true, n ? `Connected · ${live}/${n} tablet${n > 1 ? 's' : ''} live` : 'Connected to server · waiting for tablets');
+}
+function renderMeta(booth){
+  const el = document.getElementById('m' + booth); if (!el) return;
+  const s = streams[booth]?.getVideoTracks()[0]?.getSettings();
+  const cam = booths[booth] ? (s ? `<b>${s.width}×${s.height}</b> @ ${Math.round(s.frameRate || 0)} fps` : `<b style="color:var(--danger)">camera not available</b>${camErr[booth] ? ' · ' + camErr[booth] : ''}`) : 'no camera assigned';
+  const shot = lastShot[booth] ? `last shot <b>${lastShot[booth].at.toLocaleTimeString()}</b> · ${lastShot[booth].w}×${lastShot[booth].h} · ${lastShot[booth].ms} ms` : 'no shots yet';
+  el.innerHTML = `${cam}<br>${shot}`;
 }
 $('#save').onclick = () => { send({ type: 'set-booths', booths }); $('#save').disabled = true; log('booth map saved'); };
 

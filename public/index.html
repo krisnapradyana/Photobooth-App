@@ -224,6 +224,10 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 .pindots i.on{background:var(--ink)}
 .badge{position:absolute;left:24px;bottom:88px;z-index:30;font-size:16px;color:var(--ink-soft);background:rgba(255,255,255,.7);padding:6px 14px;border-radius:999px;display:none}
 .badge.on{display:block}
+.badge .ldot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px;background:#E0507A;vertical-align:-1px}
+.badge.live .ldot{background:#7FD1C0}
+.badge.warn .ldot{background:#FFB347}
+.arch .tapme.wait{animation:none;font-size:32px}
 </style>
 </head>
 <body>
@@ -359,7 +363,7 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
   </section>
 
   <div class="langtoggle" id="langtoggle"><button data-lang="id" class="on">ID</button><button data-lang="en">EN</button></div>
-  <div class="badge" id="demoBadge">Demo · kamera tidak aktif</div>
+  <div class="badge" id="demoBadge"><i class="ldot"></i><span id="badgeText">Demo · kamera tidak aktif</span></div>
 
   <!-- PIN -->
   <div class="overlay" id="pinOverlay"><div class="panel" style="width:420px">
@@ -371,7 +375,8 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
   <!-- Staff panel -->
   <div class="overlay" id="staffOverlay"><div class="panel">
     <h2>Staff menu</h2>
-    <p class="sub" style="text-align:left;margin:0 0 6px;font-size:18px">Booth 01 · v0.1 mockup</p>
+    <p class="sub" style="text-align:left;margin:0 0 6px;font-size:18px" id="staffBooth">Booth 01 · v0.3</p>
+    <div class="row"><span>Camera link</span><b id="linkText" style="font-size:20px">—</b></div>
     <div class="row"><span>Screen timers (auto-advance)</span><button class="toggle on" id="tTimers"></button></div>
     <div class="row"><span>Camera</span><button class="toggle on" id="tCamera"></button></div>
     <div class="row"><span>Tap before every shot (default: tap once, then automatic)</span><button class="toggle" id="tTap"></button></div>
@@ -392,7 +397,7 @@ const I18N = {
       pickframe:'Pilih frame',pickfilter:'Pilih filter',filterhint:'Filter berlaku untuk semua foto',startshoot:'Mulai foto',lookhere:'Lihat ke kamera dan senyum',
       pickshots:'Pilih foto untuk frame',pickhint:'Angka di pojok menunjukkan posisi di frame; foto tanpa angka adalah cadangan. Ketuk foto, lalu ketuk kotak di frame untuk menukarnya.',done:'Selesai',retake:'Foto ulang 1 kotak',
       ready:'Siap dicetak?',frame:'Frame',copies:'Lembar',changefilter:'Ganti filter',print:'Cetak',back:'Kembali',printing:'Sedang dicetak…',collect:'Ambil cetakan di slot sebelah kiri booth',
-      qrhint:'Scan untuk soft copy. Berlaku 7 hari.',paytitle:'Bayar dengan QRIS',pay1:'Buka aplikasi bank atau e-wallet di ponselmu',pay2:'Scan kode QR di layar ini',pay3:'Konfirmasi di ponsel — layar ini lanjut otomatis',payexp:'Berlaku',paid:'Pembayaran berhasil',paycashier:'Bayar di kasir',payment:'Pembayaran',paidVia:{'qr-scan':'Lunas · QRIS','cashier':'Lunas · kasir','demo':'Lunas · demo'},payexpired:'Waktu pembayaran habis',payexpiredhint:'Ketuk Kembali untuk mencoba lagi.',download:'Unduh soft copy',finish:'Selesai',errtitle:'Ada gangguan',callstaff:'Silakan panggil staf. Sesi kamu tersimpan.',
+      qrhint:'Scan untuk soft copy. Berlaku 7 hari.',paytitle:'Bayar dengan QRIS',pay1:'Buka aplikasi bank atau e-wallet di ponselmu',pay2:'Scan kode QR di layar ini',pay3:'Konfirmasi di ponsel — layar ini lanjut otomatis',payexp:'Berlaku',paid:'Pembayaran berhasil',paycashier:'Bayar di kasir',payment:'Pembayaran',paidVia:{'qr-scan':'Lunas · QRIS','cashier':'Lunas · kasir','demo':'Lunas · demo'},payexpired:'Waktu pembayaran habis',payexpiredhint:'Ketuk Kembali untuk mencoba lagi.',download:'Unduh soft copy',finish:'Selesai',errtitle:'Ada gangguan',callstaff:'Silakan panggil staf. Sesi kamu tersimpan.',camwait:'Menyambungkan kamera…',
       tapstart:'Ketuk untuk mulai foto',tapnext:'Ketuk untuk foto berikutnya',sheet:'lembar',shotOf:(a,b)=>`Foto ${a} dari ${b}`,retakeTitle:'Foto ulang',all:'Semua',photos:'foto',strip:'strip 2×6',card:'kartu 4×6',
       spooling:'Mengirim ke printer…',printingN:(n)=>`Mencetak ${n}…`,doneP:'Cetak selesai',
       cards:[['Pilih frame','Ada frame 3, 4, 6, atau 8 foto.'],['Pose!','Timer 3 detik sebelum setiap jepretan.'],['Pilih foto','Ketuk foto favoritmu ke dalam frame.'],['Cetak','Hasil keluar dalam 30 detik.'],['Scan QR','Simpan soft copy ke ponselmu.']]},
@@ -400,7 +405,7 @@ const I18N = {
       pickframe:'Choose a frame',pickfilter:'Choose a filter',filterhint:'One filter for the whole strip',startshoot:'Start shooting',lookhere:'Look at the camera and smile',
       pickshots:'Pick photos for the frame',pickhint:'Corner numbers show the position in the frame; unnumbered photos are spares. Tap a photo, then tap a box in the frame to swap it in.',done:'Done',retake:'Retake 1 box',
       ready:'Ready to print?',frame:'Frame',copies:'Prints',changefilter:'Change filter',print:'Print',back:'Back',printing:'Printing…',collect:'Collect your print from the slot on the left',
-      qrhint:'Scan for the soft copy. Valid 7 days.',paytitle:'Pay with QRIS',pay1:'Open your banking or e-wallet app',pay2:'Scan the QR code on this screen',pay3:'Confirm on your phone — this screen continues automatically',payexp:'Valid for',paid:'Payment received',paycashier:'Pay at the counter',payment:'Payment',paidVia:{'qr-scan':'Paid · QRIS','cashier':'Paid · counter','demo':'Paid · demo'},payexpired:'Payment timed out',payexpiredhint:'Tap Back to try again.',download:'Download soft copy',finish:'Finish',errtitle:'Something went wrong',callstaff:'Please call staff. Your session is saved.',
+      qrhint:'Scan for the soft copy. Valid 7 days.',paytitle:'Pay with QRIS',pay1:'Open your banking or e-wallet app',pay2:'Scan the QR code on this screen',pay3:'Confirm on your phone — this screen continues automatically',payexp:'Valid for',paid:'Payment received',paycashier:'Pay at the counter',payment:'Payment',paidVia:{'qr-scan':'Paid · QRIS','cashier':'Paid · counter','demo':'Paid · demo'},payexpired:'Payment timed out',payexpiredhint:'Tap Back to try again.',download:'Download soft copy',finish:'Finish',errtitle:'Something went wrong',callstaff:'Please call staff. Your session is saved.',camwait:'Reconnecting camera…',
       tapstart:'Tap to start shooting',tapnext:'Tap for the next shot',sheet:'prints',shotOf:(a,b)=>`Shot ${a} of ${b}`,retakeTitle:'Retake',all:'All',photos:'photos',strip:'2×6 strip',card:'4×6 card',
       spooling:'Sending to printer…',printingN:(n)=>`Printing ${n}…`,doneP:'Print finished',
       cards:[['Choose a frame','Frames hold 3, 4, 6 or 8 photos.'],['Pose!','A 3-second timer before every shot.'],['Pick photos','Tap your favourites into the frame.'],['Print','Ready in about 30 seconds.'],['Scan the QR','Save the soft copy to your phone.']]}
@@ -609,40 +614,66 @@ function renderFrameGrid(){
 */
 const REMOTE = location.protocol.startsWith('http');
 const BOOTH = new URLSearchParams(location.search).get('booth') || '1';
-const cam = { ws:null, pc:null, hostOnline:false, pendingIce:[], captureWaiters:[] };
+/* Link state (cam.state):  offline = no server · no-host = server up, host page not running ·
+   connecting = host up, stream not flowing yet · live = video flowing · no-camera = booth has no camera
+   assigned on the host. Reported to the host (`link`) so its status board matches what the tablet shows. */
+const cam = { ws:null, pc:null, state:'offline', pendingIce:[], captureWaiters:{}, reqSeq:0, retry:1000, wd:null, linkWaiters:[] };
 function wsSend(m){ if(cam.ws && cam.ws.readyState===1) cam.ws.send(JSON.stringify(m)); }
+function setLink(state){
+  if(cam.state!==state){ cam.state=state; console.log('camera link:', state); wsSend({type:'link', state}); }
+  updateBadge();
+  if(state==='live'){ cam.hadLive=true; cam.linkWaiters.splice(0).forEach(r=>r(true)); }
+}
+function waitForLink(ms){ // resolves true when the stream is live, false on timeout
+  if(cam.state==='live') return Promise.resolve(true);
+  return new Promise(res=>{ const to=setTimeout(()=>{ const i=cam.linkWaiters.indexOf(fn); if(i>=0) cam.linkWaiters.splice(i,1); res(false); },ms); const fn=ok=>{ clearTimeout(to); res(ok); }; cam.linkWaiters.push(fn); });
+}
+function bumpWatchdog(){ clearTimeout(cam.wd); cam.wd=setTimeout(()=>{ console.warn('no heartbeat from server for 15 s — reconnecting'); try{ cam.ws.close(); }catch(e){} },15000); }
 function connectHost(){
   if(!REMOTE) return;
   const ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host); cam.ws=ws;
-  ws.onopen = ()=> wsSend({type:'tablet-hello', booth:BOOTH});
-  ws.onclose = ()=>{ cam.hostOnline=false; teardownPeer(); attachStream(); setTimeout(connectHost, 2000); };
+  ws.onopen = ()=>{ cam.retry=1000; wsSend({type:'tablet-hello', booth:BOOTH}); bumpWatchdog(); };
+  ws.onclose = ()=>{ clearTimeout(cam.wd); teardownPeer(); attachStream(); setLink('offline'); setTimeout(connectHost, cam.retry); cam.retry=Math.min(cam.retry*2,10000); };
   ws.onmessage = async e=>{
-    const m = JSON.parse(e.data);
+    const m = JSON.parse(e.data); bumpWatchdog();
+    if(m.type==='hello-ok'){ setLink(m.host?'connecting':'no-host'); }
+    if(m.type==='host-online'){ setLink('connecting'); }
     if(m.type==='offer'){
-      teardownPeer(); cam.hostOnline=true;
+      teardownPeer(); setLink('connecting');
       const pc = new RTCPeerConnection(); cam.pc=pc;
-      pc.ontrack = ev=>{ S.stream = ev.streams[0]; attachStream(); };
+      pc.ontrack = ev=>{
+        S.stream = ev.streams[0]; attachStream(); if(pc.connectionState==='connected') setLink('live');
+        ev.track.onended = ()=>{ if(cam.pc!==pc) return; console.warn('camera track ended'); S.stream=null; attachStream(); setLink('connecting'); wsSend({type:'reoffer'}); };
+      };
       pc.onicecandidate = ev=>{ if(ev.candidate) wsSend({type:'ice-tablet', candidate:ev.candidate}); };
-      pc.onconnectionstatechange = ()=>{ if(['failed','disconnected'].includes(pc.connectionState)){ S.stream=null; attachStream(); } };
+      pc.onconnectionstatechange = ()=>{
+        if(cam.pc!==pc) return;
+        const st=pc.connectionState; console.log('peer:', st);
+        if(st==='connected'){ if(S.stream) setLink('live'); }
+        if(st==='failed'){ S.stream=null; attachStream(); setLink('connecting'); wsSend({type:'reoffer'}); }
+        if(st==='disconnected'){ setLink('connecting'); setTimeout(()=>{ if(cam.pc===pc && pc.connectionState==='disconnected'){ S.stream=null; attachStream(); wsSend({type:'reoffer'}); } },3000); }
+      };
       await pc.setRemoteDescription(m.sdp);
       for(const c of cam.pendingIce) await pc.addIceCandidate(c).catch(()=>{}); cam.pendingIce=[];
       const ans = await pc.createAnswer(); await pc.setLocalDescription(ans);
       wsSend({type:'answer', sdp:pc.localDescription});
     }
     if(m.type==='ice-host'){ if(cam.pc && cam.pc.remoteDescription) cam.pc.addIceCandidate(m.candidate).catch(()=>{}); else cam.pendingIce.push(m.candidate); }
-    if(m.type==='capture-result'){ const w=cam.captureWaiters.shift(); if(w) w(m.image||null); }
-    if(m.type==='no-host'||m.type==='no-camera'){ cam.hostOnline = m.type==='no-camera'; teardownPeer(); attachStream(); }
+    if(m.type==='capture-result'){ const w=cam.captureWaiters[m.reqId]; if(w){ delete cam.captureWaiters[m.reqId]; w(m.image||null); } }
+    if(m.type==='no-host'){ teardownPeer(); attachStream(); setLink('no-host'); }
+    if(m.type==='no-camera'){ teardownPeer(); attachStream(); setLink('no-camera'); }
     if(m.type==='payment-created') onPaymentCreated(m);
     if(m.type==='payment-paid' && S.payment && m.code===S.payment.code) onPaid(m.via);
     if(m.type==='payment-expired' && S.payment && m.code===S.payment.code && S.screen==='pay') onPayExpired();
   };
 }
 function teardownPeer(){ if(cam.pc){ cam.pc.close(); cam.pc=null; } S.stream=null; }
-function requestHostCapture(){ // ask the host PC for a full-res still; null after 1.5 s
+function requestHostCapture(){ // ask the host PC for a full-res still; null after 3 s. reqId keeps a late reply from landing on the next shot.
   return new Promise(res=>{
-    const to=setTimeout(()=>{ const i=cam.captureWaiters.indexOf(fn); if(i>=0) cam.captureWaiters.splice(i,1); res(null); },3000);
-    const fn=img=>{ clearTimeout(to); res(img); };
-    cam.captureWaiters.push(fn); wsSend({type:'capture'});
+    const reqId=++cam.reqSeq; const t0=performance.now();
+    const to=setTimeout(()=>{ delete cam.captureWaiters[reqId]; res(null); },3000);
+    cam.captureWaiters[reqId]=img=>{ clearTimeout(to); console.log(`host still #${reqId} in ${Math.round(performance.now()-t0)} ms`); res(img); };
+    wsSend({type:'capture', reqId});
   });
 }
 async function startCamera(){
@@ -659,14 +690,22 @@ function attachStream(){
   $$('canvas.fake, .fchip canvas').forEach(c=>{ c.style.display=live?'none':'block'; if(!live) drawFake(c); });
   updateBadge();
 }
+function linkLabel(){ // { text, cls } for the corner badge and the staff menu
+  const id=S.lang==='id', B='Booth '+BOOTH;
+  if(!S.cameraOn) return { text: id?'Kamera dimatikan (staf)':'Camera off (staff)', cls:'warn' };
+  if(!REMOTE) return S.stream ? { text: id?'Demo lokal · webcam perangkat ini':'Local demo · this device\u2019s webcam', cls:'live' } : { text: id?'Demo · kamera tidak aktif':'Demo · camera off', cls:'' };
+  switch(cam.state){
+    case 'live':       return { text: B+(id?' · kamera terhubung':' · camera live'), cls:'live' };
+    case 'connecting': return { text: B+(id?' · menyambungkan kamera…':' · connecting camera…'), cls:'warn' };
+    case 'no-camera':  return { text: B+(id?' · belum ada kamera untuk booth ini':' · no camera assigned to this booth'), cls:'warn' };
+    case 'no-host':    return { text: B+(id?' · menunggu host kamera…':' · waiting for camera host…'), cls:'' };
+    default:           return { text: B+(id?' · server tidak terhubung':' · server offline'), cls:'' };
+  }
+}
 function updateBadge(){
-  const b=$('#demoBadge'); b.classList.add('on'); const id=S.lang==='id';
-  if(!S.cameraOn) b.textContent = id?'Kamera dimatikan (staf)':'Camera off (staff)';
-  else if(REMOTE && S.stream) b.textContent = (id?'Booth ':'Booth ')+BOOTH+(id?' · kamera server terhubung':' · server camera connected');
-  else if(REMOTE && cam.hostOnline) b.textContent = 'Booth '+BOOTH+(id?' · belum ada kamera untuk booth ini':' · no camera assigned to this booth');
-  else if(REMOTE) b.textContent = 'Booth '+BOOTH+(id?' · menunggu host kamera…':' · waiting for camera host…');
-  else if(S.stream) b.textContent = id?'Demo lokal · webcam perangkat ini':'Local demo · this device\u2019s webcam';
-  else b.textContent = id?'Demo · kamera tidak aktif':'Demo · camera off';
+  const { text, cls } = linkLabel();
+  const b=$('#demoBadge'); b.className='badge on '+cls; $('#badgeText').textContent=text;
+  const lt=$('#linkText'); if(lt){ lt.textContent=text.replace(/^Booth \d+ · /,''); lt.style.color = cls==='live'?'#1E9E86':cls==='warn'?'#C77A00':'#E0507A'; }
 }
 function stopCamera(){ if(!REMOTE && S.stream){ S.stream.getTracks().forEach(tr=>tr.stop()); S.stream=null; } } // remote stream stays up between sessions
 let fakeSeed=0;
@@ -682,7 +721,7 @@ function drawFake(c, seed){ // placeholder "person" when no camera is available
 async function capture(){ // 3:2 canvas, unmirrored (prints read correctly)
   const c=document.createElement('canvas'); c.width=1080; c.height=720; const ctx=c.getContext('2d');
   const v=$('#shoot video.live');
-  if(REMOTE && S.cameraOn && S.stream){
+  if(REMOTE && S.cameraOn && cam.state==='live'){
     const data=await requestHostCapture();
     if(data){ const im=new Image(); im.src=data; try{ await im.decode(); drawCover(ctx,im,0,0,1080,720); c.source=`host ${im.width}x${im.height}`; console.log('shot from',c.source); return c; }catch(e){} }
     console.warn('host capture timed out; using live-stream frame');
@@ -716,12 +755,20 @@ async function enterShoot(){
   if(S.retakeSlot===null){ S.shots=[]; for(let i=0;i<total;i++){ strip.insertAdjacentHTML('beforeend',`<div class="slot">${i+1}</div>`); } }
   else strip.insertAdjacentHTML('beforeend',`<div class="slot">1</div>`);
   const count=$('#count'), flash=$('#flash'), hint=$('#shootHint'), arch=$('#shootArch');
+  let gaveUp=false;                          // after one 20 s wait times out, stop waiting for the rest of this sequence (demo without a host)
   for(let i=0;i<total;i++){
     $('#shootTitle').textContent = S.retakeSlot!==null ? t('retakeTitle') : t('shotOf')(i+1,total);
     if(i===0 || S.tapEveryShot){            // the timer never starts on its own: the user taps first
       hint.textContent = i===0 ? t('tapstart') : t('tapnext'); hint.classList.add('on');
       await waitTap(arch); hint.classList.remove('on');
       if(S.screen!=='shoot'){ shooting=false; return; }
+    }
+    const dropped = ['offline','no-host','connecting'].includes(cam.state) || (cam.state==='no-camera' && cam.hadLive); // no-camera only counts as a drop if this tablet has had a live stream (a demo with no camera assigned should not wait)
+    if(REMOTE && S.cameraOn && !gaveUp && dropped){ // link dropped mid-shoot: hold the countdown until the stream is back
+      hint.textContent=t('camwait'); hint.classList.add('on','wait'); count.textContent='';
+      const ok=await waitForLink(20000); hint.classList.remove('on','wait');
+      if(S.screen!=='shoot'){ shooting=false; return; }
+      if(!ok){ gaveUp=true; console.warn('camera link did not recover in 20 s; shooting with fallback source'); } else await sleep(600); // let the first frames arrive
     }
     for(const k of [3,2,1]){ count.textContent=k; await sleep(1000); }
     count.textContent='';
@@ -814,7 +861,7 @@ function applyLang(){
   document.documentElement.lang=S.lang;
   $$('[data-i18n]').forEach(el=>{ const v=t(el.dataset.i18n); if(typeof v==='string') el.textContent=v; });
   $$('#langtoggle button').forEach(b=>b.classList.toggle('on',b.dataset.lang===S.lang));
-  updateBadge(); $('#errBooth').textContent='Booth '+String(BOOTH).padStart(2,'0');
+  updateBadge(); $('#errBooth').textContent='Booth '+String(BOOTH).padStart(2,'0'); $('#staffBooth').textContent='Booth '+String(BOOTH).padStart(2,'0')+' · v0.3'+(REMOTE?'':' · local demo');
 }
 $('#langtoggle').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; S.lang=b.dataset.lang; applyLang(); };
 

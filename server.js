@@ -46,7 +46,7 @@ const server = http.createServer((req, res) => {
   let url = req.url.split('?')[0];
   if (url === '/') url = '/index.html';
   if (url === '/api/status') {
-    return json(res, 200, { host: !!host, booths, tablets: [...tablets.values()].map(t => t.booth), payments: [...payments.values()].slice(-20) });
+    return json(res, 200, { host: !!host, hostSince, booths, tablets: [...tablets.entries()].map(([ws, t]) => ({ id: ws.id, booth: t.booth, link: t.link || 'unknown', since: t.since })), payments: [...payments.values()].slice(-20) });
   }
   // phone opens the QR link -> mock e-wallet page
   let m = url.match(/^\/pay\/([A-Z0-9]{6})$/);
@@ -73,23 +73,39 @@ const server = http.createServer((req, res) => {
 
 // ---- WebSocket: one host, many tablets ----
 const wss = new WebSocketServer({ server });
-let host = null;                 // the camera host page (host.html) on this PC
-const tablets = new Map();       // ws -> { booth }
+let host = null, hostSince = null; // the camera host page (host.html) on this PC
+const tablets = new Map();       // ws -> { booth, link, since }
 let nextId = 1;
 const send = (ws, msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 const tabletById = id => [...tablets.keys()].find(t => t.id === id);
 
+// Heartbeat: every HB_MS the server pings each socket (browsers answer pong automatically) and also sends an
+// app-level `hb` message, which the pages use as a watchdog so a dead Wi-Fi link is noticed within ~15 s
+// instead of sitting half-open for minutes.
+const HB_MS = 5000;
+setInterval(() => {
+  wss.clients.forEach(c => {
+    if (c.alive === false) { log(`#${c.id} (${c.isHost ? 'host' : 'tablet ' + (c.booth || '?')}) heartbeat lost, dropping`); return c.terminate(); }
+    c.alive = false; c.ping(); send(c, { type: 'hb', t: Date.now() });
+  });
+}, HB_MS);
+
 wss.on('connection', (ws, req) => {
-  ws.id = nextId++;
+  ws.id = nextId++; ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
   ws.on('message', raw => {
+    ws.alive = true;
     let m; try { m = JSON.parse(raw); } catch { return; }
     switch (m.type) {
-      case 'host-hello':
-        host = ws; ws.isHost = true;
+      case 'host-hello': {
+        const prev = host; host = ws; hostSince = Date.now(); ws.isHost = true;
+        if (prev && prev !== ws) { log('camera host replaced (old page closed or reloaded)'); prev.terminate(); }
         log('camera host connected from', req.socket.remoteAddress);
         send(ws, { type: 'booths', booths });
-        for (const [t, info] of tablets) send(host, { type: 'tablet-joined', tabletId: t.id, booth: info.booth });
+        // tell every tablet the host is back, then re-introduce each tablet so the host re-offers its stream
+        for (const [t, info] of tablets) { send(t, { type: 'host-online' }); send(host, { type: 'tablet-joined', tabletId: t.id, booth: info.booth, link: info.link }); }
         break;
+      }
 
       case 'set-booths':                       // host saved a new booth -> camera map
         booths = m.booths;
@@ -99,11 +115,18 @@ wss.on('connection', (ws, req) => {
         break;
 
       case 'tablet-hello':
-        tablets.set(ws, { booth: String(m.booth) }); ws.booth = String(m.booth);
+        tablets.set(ws, { booth: String(m.booth), link: 'connecting', since: Date.now() }); ws.booth = String(m.booth);
         log(`tablet #${ws.id} joined booth ${ws.booth} from ${req.socket.remoteAddress}`);
+        send(ws, { type: 'hello-ok', tabletId: ws.id, host: !!host });
         if (host) send(host, { type: 'tablet-joined', tabletId: ws.id, booth: ws.booth });
         else send(ws, { type: 'no-host' });
         break;
+
+      case 'link': {                            // tablet reports its camera-link state for the host's status board
+        const info = tablets.get(ws); if (info) info.link = m.state;
+        m.tabletId = ws.id; m.booth = ws.booth; send(host, m);
+        break;
+      }
 
       // host -> one tablet
       case 'offer': case 'ice-host': case 'capture-result': case 'no-camera':
@@ -127,15 +150,15 @@ wss.on('connection', (ws, req) => {
         const pmt = payments.get(m.code); if (pmt && pmt.status === 'pending') { pmt.status = 'cancelled'; log(`payment ${m.code} cancelled`); } break;
       }
 
-      // tablet -> host
-      case 'answer': case 'ice-tablet': case 'capture':
+      // tablet -> host  (`reoffer`: tablet's peer connection failed, asks the host for a fresh offer)
+      case 'answer': case 'ice-tablet': case 'capture': case 'reoffer':
         m.tabletId = ws.id; m.booth = ws.booth;
         if (host) send(host, m); else send(ws, { type: 'no-host' });
         break;
     }
   });
   ws.on('close', () => {
-    if (ws.isHost && host === ws) { host = null; log('camera host disconnected'); tablets.forEach((_, t) => send(t, { type: 'no-host' })); }
+    if (ws.isHost && host === ws) { host = null; hostSince = null; log('camera host disconnected'); tablets.forEach((_, t) => send(t, { type: 'no-host' })); }
     if (tablets.has(ws)) { tablets.delete(ws); log(`tablet #${ws.id} left`); send(host, { type: 'tablet-left', tabletId: ws.id }); }
   });
 });

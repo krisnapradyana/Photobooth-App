@@ -38,7 +38,9 @@ directly over the LAN. Later, the DSLR replaces `getUserMedia` inside the host; 
 3. On the PC, open **http://localhost:8080/host.html** in Chrome or Edge. Click **Enable cameras**, allow
    access, pick a camera for each booth, click **Save booth map**. Keep this tab open.
 4. On each tablet (same Wi-Fi), open **http://<pc-ip>:8080/?booth=N** (N = 1–6). The badge at the bottom
-   left says "Booth N · server camera connected" once the stream is up.
+   left shows a green dot and "Booth N · camera live" once the stream is up (amber = connecting or no
+   camera assigned, red = server or host offline). The same text is in the staff menu under "Camera link".
+   Open the tablet page via the PC's LAN IP, not `localhost`, or the payment QR will not reach the phone.
 5. Windows Firewall will ask to allow Node on first run — allow it on private networks. If the tablet cannot
    load the page, that is almost always the firewall.
 
@@ -58,7 +60,32 @@ because `getUserMedia` requires a secure context.
   six 1080p streams saturate a single USB 3 controller.
 - Windows shows identical camera models with identical labels ("USB Camera"); assign them one at a time
   and check the live tile, or use different models per booth (the DSLRs will have distinct names later).
-- The host opens cameras at 1920×1080 @ 30 fps; lower `width/height` in `openAssigned()` if the PC struggles.
+- The host opens cameras at 1920×1080 @ 30 fps; lower `width/height` in `openBooth()` if the PC struggles.
+
+### Camera link: what recovers on its own
+
+Everything below was tested headlessly (host page + tablet page in one Chromium); nobody needs to touch a tablet.
+
+- **Host page reloaded or closed.** Tablets show "waiting for camera host…" and, when the page is back, get a
+  fresh stream within a second or two. The host re-opens its cameras from `booths.json` without clicking
+  Enable cameras again (Chrome remembers the permission for `localhost`).
+- **`server.js` restarted / Wi-Fi drop.** Both pages reconnect with backoff (1 s → 10 s). A dead link is
+  noticed within 15 s: the server pings every 5 s, and each page closes its socket if it hears nothing.
+- **Camera unplugged or taken by another app.** The host tells that booth's tablets "no camera", retries
+  every 8 s and on the Windows device-change event, then re-offers the stream. If Windows hands the camera a
+  new `deviceId` (happens after some driver reinstalls), the host re-links it by the camera label it
+  remembered for that booth and saves the new map.
+- **Peer connection fails or stalls.** Either side re-offers (host after `failed`, or 3 s in `disconnected`;
+  tablet asks with `reoffer` when its track ends).
+- **Drop in the middle of a shoot.** The shoot screen pauses with "Reconnecting camera…" and continues the
+  countdown once the stream is live again. Shots already taken are kept. If the link is not back after 20 s
+  the sequence continues with the fallback source (live frame or placeholder) for the rest of that session,
+  so a demo without a host never gets stuck.
+
+Status board: each booth tile on the host page shows tablets and their link state (live / connecting /
+no camera), the camera's actual resolution and fps, and the last still (time, size, capture time in ms).
+`GET /api/status` returns the same for scripts. `python test/camera-link.py` replays all of the above
+(needs `pip install playwright` + `playwright install chromium`).
 
 ## QRIS payment (mock)
 
@@ -90,12 +117,16 @@ own bank app then replaces `pay.html`.
   live view to start. By default one tap starts the whole sequence (Korean-booth style); the staff menu has
   "Tap before every shot" to require a tap for each photo.
 - Capture is asynchronous: the shutter asks the host for the still, falls back to a frame from the live
-  stream if the host does not answer within 1.5 s, and to the placeholder if there is no camera.
+  stream if the host does not answer within 3 s, and to the placeholder if there is no camera. Each request
+  carries a `reqId` so a late reply can never land on the next shot; the source is logged per shot.
+- Viewfinder, shot strip and pick tiles are an exact 3:2 crop matching the capture; pick tiles are numbered
+  with frame-position badges on placed ones.
 
 ## Kiosk controls
 
 - Staff menu: tap the top-left corner 5× on the splash screen, PIN **1234** (or press **S** with a keyboard).
-  Toggles: screen timers, camera, tap-before-every-shot, price; test print and reprint download a PNG.
+  Shows the camera-link state. Toggles: screen timers, camera, tap-before-every-shot, price; test print and
+  reprint download a PNG.
 - Payment screen: **Bayar di kasir** + PIN marks the session paid; key **P** does the same for presenters.
 - Language toggle ID/EN on the splash screen. Press **F11** for full-screen.
 
@@ -103,16 +134,17 @@ own bank app then replaces `pay.html`.
 
 - `FILTERS`, `LAYOUTS`, `THEMES`, `FRAMES` — filters and frame templates as data; `renderComposite()` draws
   every preview and the print file; `printSheet()` places two strips on a 4×6 sheet.
-- `connectHost()` / `requestHostCapture()` — the tablet side of the camera link.
+- `connectHost()` / `setLink()` / `waitForLink()` / `requestHostCapture()` — the tablet side of the camera link.
+  `cam.state` is one of `offline · no-host · connecting · live · no-camera`.
 - `enterPay()` / `onPaymentCreated()` / `onPaid()` / `drawPayQr()` — the payment screen; `payment-*` messages in `server.js`.
 - `DUR` — per-screen timer durations; `I18N` — copy in both languages.
 
 ## Next steps toward the real booth
 
-1. Replace `getUserMedia` in `host.html` with DSLR live view + capture (Canon EDSDK / gphoto2 behind a small
-   local service); keep the same `offer / capture / capture-result` messages.
+1. Persist sessions and payments in SQLite on the server so a tablet crash can resume/reprint.
 2. Send the final composite to the printer hot folder from `server.js` instead of downloading a PNG.
-3. Persist sessions and payments in SQLite on the server; add the real soft-copy download page (`/p/<code>`)
-   and encode it with the same QR encoder now used for payment.
+3. Move `FRAMES` to JSON served by the server so designers add frames without touching code.
+4. Real soft-copy download page (`/p/<code>`) encoded with the same QR encoder now used for payment.
 5. Real QRIS via Midtrans/Xendit sandbox behind the existing `payment-*` messages (see above).
-4. Move `FRAMES` to JSON served by the server so designers add frames without touching code.
+6. Replace `getUserMedia` in `host.html` with DSLR live view + capture (Canon EDSDK / gphoto2 behind a small
+   local service); keep the same `offer / capture / capture-result` messages.
