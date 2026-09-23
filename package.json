@@ -1,0 +1,9 @@
+{
+  "name": "photobooth-app",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Selfie Booth kiosk mockup + booth server (camera host streams PC webcams to booth tablets over WebRTC)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -6,6 +6,7 @@
 <title>Selfie Booth — Kiosk Mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="vendor/qrcode.js"></script>
 <style>
 :root{
   --cream:#FFF7F2; --blush:#FFD6E0; --blush-2:#F6B8CA; --lav:#C9B8F5; --lav-glow:#E9E1FF;
@@ -101,6 +102,23 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 .choice .price{margin-top:12px;font-size:24px;font-weight:600;background:var(--butter);padding:6px 18px;border-radius:999px}
 .choice.on{border-color:var(--ink);background:var(--lav-glow)}
 
+/* Pay */
+#pay{flex-direction:row;gap:70px}
+.paycard{background:#fff;border-radius:var(--r-lg);padding:30px 34px;display:flex;flex-direction:column;align-items:center;gap:14px;box-shadow:0 12px 0 var(--lav);position:relative}
+.paycard .qrisbadge{font-weight:700;letter-spacing:3px;font-size:22px;background:#EEE9FF;color:#4B3FBF;padding:6px 18px;border-radius:8px}
+.paycard canvas{width:300px;height:300px;image-rendering:pixelated;border-radius:8px}
+.paycard .amt{font-size:40px;font-weight:700}
+.paycard .exp{font-size:20px;color:var(--ink-soft)}
+.paycard .payok{position:absolute;inset:0;border-radius:var(--r-lg);background:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+.paycard .payok.on{display:flex}
+.paycard .tick{width:130px;height:130px;border-radius:50%;background:#CFF1E8;color:#1E9E86;display:grid;place-items:center;font-size:76px;font-weight:700;animation:pop .5s cubic-bezier(.2,1.4,.4,1)}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+.paysteps{display:flex;flex-direction:column;gap:22px;max-width:480px}
+.paysteps .step{display:flex;gap:16px;align-items:flex-start;font-size:24px;line-height:1.3}
+.paysteps .step i{flex:0 0 44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:22px}
+.paysteps .wallets{display:flex;gap:10px;flex-wrap:wrap;margin-top:-6px}
+.paysteps .wallets span{font-size:17px;font-weight:600;background:#fff;padding:6px 14px;border-radius:999px;box-shadow:0 4px 0 var(--blush)}
+
 /* Frames */
 .pills{display:flex;gap:12px;margin-top:18px}
 .pill{padding:12px 26px;border-radius:999px;background:#fff;font-size:22px;font-weight:600;box-shadow:0 5px 0 var(--blush-2)}
@@ -116,7 +134,7 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 .frameopt.on{border-color:var(--ink);background:#fff}
 
 /* Live view arch */
-.arch{position:relative;width:640px;height:520px;border-radius:320px 320px 32px 32px;overflow:hidden;background:#2B1F36;box-shadow:inset 0 0 0 14px #fff,0 26px 50px rgba(43,31,54,.28)}
+.arch{position:relative;width:720px;height:480px;border-radius:36px;overflow:hidden;background:#2B1F36;box-shadow:inset 0 0 0 12px #fff,0 26px 50px rgba(43,31,54,.28)}
 .arch video,.arch canvas.fake{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
 .arch .count{position:absolute;inset:0;display:grid;place-items:center;font-size:260px;font-weight:700;color:#fff;text-shadow:0 8px 40px rgba(0,0,0,.45);pointer-events:none}
 .arch .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
@@ -134,8 +152,8 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 
 /* Shoot */
 #shoot{flex-direction:row;gap:40px;justify-content:center}
-.shotstrip{display:flex;flex-direction:column;gap:12px;width:210px;max-height:600px;overflow:hidden}
-.shotstrip .slot{height:118px;border-radius:12px;background:#fff;border:3px dashed var(--blush-2);overflow:hidden;display:grid;place-items:center;color:var(--ink-soft);font-weight:600;font-size:22px}
+.shotstrip{display:grid;grid-template-columns:repeat(var(--cols,1),1fr);gap:10px;width:var(--w,140px);align-content:start}
+.shotstrip .slot{aspect-ratio:3/2;border-radius:12px;background:#fff;border:3px dashed var(--blush-2);overflow:hidden;display:grid;place-items:center;color:var(--ink-soft);font-weight:600;font-size:22px}
 .shotstrip .slot canvas{width:100%;height:100%;object-fit:cover}
 .shotstrip .slot.filled{border-style:solid;border-color:var(--ink)}
 .shootinfo{text-align:center;margin-bottom:14px}
@@ -148,13 +166,16 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 .previewwrap canvas{height:600px;width:auto;border-radius:12px;box-shadow:0 26px 50px rgba(43,31,54,.25)}
 .slotbtn{position:absolute;border:5px solid transparent;border-radius:10px;background:transparent;transition:border-color .15s}
 .slotbtn.on{border-color:var(--danger);box-shadow:0 0 0 6px rgba(224,80,122,.25)}
-.pickside{display:flex;flex-direction:column;gap:18px;max-width:560px}
+.pickside{display:flex;flex-direction:column;gap:14px;width:560px;height:600px}
 .shotgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.shotgrid button{position:relative;border-radius:12px;overflow:hidden;border:5px solid transparent;background:#fff;height:88px}
+.shotgrid button{position:relative;border-radius:12px;overflow:hidden;border:5px solid transparent;background:#fff;aspect-ratio:3/2}
+.shotgrid button::before{content:'#' attr(data-i);position:absolute;left:6px;bottom:6px;font-size:14px;font-weight:600;background:rgba(255,255,255,.85);color:var(--ink-soft);padding:2px 8px;border-radius:999px}
+.shotgrid button.spare{opacity:.85}
 .shotgrid button canvas{width:100%;height:100%;object-fit:cover}
 .shotgrid button.used::after{content:attr(data-n);position:absolute;right:6px;top:6px;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;font-weight:700;font-size:17px;display:grid;place-items:center}
 .shotgrid button.on{border-color:var(--danger)}
-.pickside .actions{margin-top:6px;flex-wrap:wrap}
+.pickside .actions{margin-top:auto;justify-content:space-between}
+#retakeBtn{font-size:22px;padding:0 26px;white-space:nowrap}
 
 /* Review */
 #review{flex-direction:row;gap:60px}
@@ -234,7 +255,26 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
     <h2 data-i18n="howmany">Berapa lembar cetak?</h2>
     <p class="sub" data-i18n="copiesnote">Semua lembar berisi foto yang sama. Satu lembar strip = 2 strip.</p>
     <div class="choices" id="copychoices"></div>
-    <div class="actions"><button class="btn" data-next="frames" data-i18n="next">Lanjut</button></div>
+    <div class="actions"><button class="btn" data-next="pay" data-i18n="next">Lanjut</button></div>
+  </section>
+
+  <!-- 3b Payment (QRIS mock) -->
+  <section class="screen" id="pay">
+    <div class="paycard">
+      <div class="qrisbadge">QRIS</div>
+      <canvas id="payQr" width="1" height="1"></canvas>
+      <div class="amt" id="payAmt">Rp 0</div>
+      <div class="exp"><span data-i18n="payexp">Berlaku</span> <b id="payExp">2:00</b> · <span id="payCode">------</span></div>
+      <div class="payok" id="payOk"><div class="tick">✓</div><h2 data-i18n="paid">Pembayaran berhasil</h2></div>
+    </div>
+    <div class="paysteps">
+      <h2 style="text-align:left" data-i18n="paytitle">Bayar dengan QRIS</h2>
+      <div class="step"><i>1</i><span data-i18n="pay1">Buka aplikasi bank atau e-wallet di ponselmu</span></div>
+      <div class="wallets"><span>GoPay</span><span>OVO</span><span>DANA</span><span>ShopeePay</span><span>BCA</span><span>Mandiri</span><span>+ semua bank QRIS</span></div>
+      <div class="step"><i>2</i><span data-i18n="pay2">Scan kode QR di layar ini</span></div>
+      <div class="step"><i>3</i><span data-i18n="pay3">Konfirmasi di ponsel — layar ini lanjut otomatis</span></div>
+      <div class="actions" style="margin-top:8px"><button class="btn ghost" id="payCashier" data-i18n="paycashier">Bayar di kasir</button><button class="btn ghost" data-next="copies" data-i18n="back">Kembali</button></div>
+    </div>
   </section>
 
   <!-- 4 Frames -->
@@ -248,7 +288,7 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
   <!-- 5 Filter -->
   <section class="screen" id="filter">
     <h2 data-i18n="pickfilter">Pilih filter</h2>
-    <div class="arch" style="width:560px;height:400px;margin-top:16px"><video class="live" autoplay playsinline muted></video><canvas class="fake"></canvas><div class="hint" data-i18n="filterhint">Filter berlaku untuk semua foto</div></div>
+    <div class="arch" style="width:600px;height:400px;margin-top:16px"><video class="live" autoplay playsinline muted></video><canvas class="fake"></canvas><div class="hint" data-i18n="filterhint">Filter berlaku untuk semua foto</div></div>
     <div class="filterrow" id="filterrow"></div>
     <div class="actions" style="margin-top:22px"><button class="btn" id="startShoot" data-i18n="startshoot">Mulai foto</button></div>
   </section>
@@ -270,8 +310,8 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
       <p class="sub" style="text-align:left;margin-top:0" data-i18n="pickhint">Ketuk foto, lalu ketuk kotak di frame untuk menukarnya.</p>
       <div class="shotgrid" id="shotgrid"></div>
       <div class="actions">
-        <button class="btn" data-next="review" data-i18n="done">Selesai</button>
-        <button class="btn ghost" id="retakeBtn" data-i18n="retake">Foto ulang 1 kotak</button>
+        <button class="btn" data-next="review" data-i18n="done" style="padding:0 70px">Selesai</button>
+        <button class="btn soft" id="retakeBtn" data-i18n="retake">Foto ulang 1 kotak</button>
       </div>
     </div>
   </section>
@@ -283,6 +323,7 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
       <h2 style="text-align:left" data-i18n="ready">Siap dicetak?</h2>
       <div class="line"><span data-i18n="frame">Frame</span><b id="sumFrame"></b></div>
       <div class="line"><span data-i18n="copies">Lembar</span><b id="sumCopies"></b></div>
+      <div class="line"><span data-i18n="payment">Pembayaran</span><b id="sumPaid" style="color:#1E9E86"></b></div>
       <div class="line total"><span>Total</span><b id="sumTotal"></b></div>
       <div><p class="sub" style="text-align:left;margin:0 0 8px" data-i18n="changefilter">Ganti filter</p><div class="miniFilters" id="miniFilters"></div></div>
       <div class="actions"><button class="btn" id="printBtn" data-i18n="print">Cetak</button><button class="btn ghost" data-next="pick" data-i18n="back">Kembali</button></div>
@@ -306,8 +347,8 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
       <canvas id="qr" width="29" height="29"></canvas>
       <div class="code" id="sessCode">ABC123</div>
       <p data-i18n="qrhint">Scan untuk soft copy. Berlaku 7 hari.</p>
-      <button class="btn soft" id="downloadBtn" style="min-height:60px;font-size:22px" data-i18n="download">Unduh soft copy</button>
-      <button class="btn ghost" data-next="splash" data-i18n="finish">Selesai</button>
+      <button class="btn lav" id="downloadBtn" style="min-height:60px;font-size:22px" data-i18n="download">Unduh soft copy</button>
+      <button class="btn" data-next="splash" data-i18n="finish" style="min-height:60px;font-size:22px">Selesai</button>
     </div>
   </section>
 
@@ -349,27 +390,27 @@ h2{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
 const I18N = {
   id:{tap:'Ketuk layar untuk mulai',howto:'Cara main',next:'Lanjut',howmany:'Berapa lembar cetak?',copiesnote:'Semua lembar berisi foto yang sama. Satu lembar strip = 2 strip.',
       pickframe:'Pilih frame',pickfilter:'Pilih filter',filterhint:'Filter berlaku untuk semua foto',startshoot:'Mulai foto',lookhere:'Lihat ke kamera dan senyum',
-      pickshots:'Pilih foto untuk frame',pickhint:'Ketuk foto, lalu ketuk kotak di frame untuk menukarnya.',done:'Selesai',retake:'Foto ulang 1 kotak',
+      pickshots:'Pilih foto untuk frame',pickhint:'Angka di pojok menunjukkan posisi di frame; foto tanpa angka adalah cadangan. Ketuk foto, lalu ketuk kotak di frame untuk menukarnya.',done:'Selesai',retake:'Foto ulang 1 kotak',
       ready:'Siap dicetak?',frame:'Frame',copies:'Lembar',changefilter:'Ganti filter',print:'Cetak',back:'Kembali',printing:'Sedang dicetak…',collect:'Ambil cetakan di slot sebelah kiri booth',
-      qrhint:'Scan untuk soft copy. Berlaku 7 hari.',download:'Unduh soft copy',finish:'Selesai',errtitle:'Ada gangguan',callstaff:'Silakan panggil staf. Sesi kamu tersimpan.',
+      qrhint:'Scan untuk soft copy. Berlaku 7 hari.',paytitle:'Bayar dengan QRIS',pay1:'Buka aplikasi bank atau e-wallet di ponselmu',pay2:'Scan kode QR di layar ini',pay3:'Konfirmasi di ponsel — layar ini lanjut otomatis',payexp:'Berlaku',paid:'Pembayaran berhasil',paycashier:'Bayar di kasir',payment:'Pembayaran',paidVia:{'qr-scan':'Lunas · QRIS','cashier':'Lunas · kasir','demo':'Lunas · demo'},payexpired:'Waktu pembayaran habis',payexpiredhint:'Ketuk Kembali untuk mencoba lagi.',download:'Unduh soft copy',finish:'Selesai',errtitle:'Ada gangguan',callstaff:'Silakan panggil staf. Sesi kamu tersimpan.',
       tapstart:'Ketuk untuk mulai foto',tapnext:'Ketuk untuk foto berikutnya',sheet:'lembar',shotOf:(a,b)=>`Foto ${a} dari ${b}`,retakeTitle:'Foto ulang',all:'Semua',photos:'foto',strip:'strip 2×6',card:'kartu 4×6',
-      spooling:'Mengirim ke printer…',printingN:(n)=>`Mencetak ${n}…`,doneP:'Selesai',
+      spooling:'Mengirim ke printer…',printingN:(n)=>`Mencetak ${n}…`,doneP:'Cetak selesai',
       cards:[['Pilih frame','Ada frame 3, 4, 6, atau 8 foto.'],['Pose!','Timer 3 detik sebelum setiap jepretan.'],['Pilih foto','Ketuk foto favoritmu ke dalam frame.'],['Cetak','Hasil keluar dalam 30 detik.'],['Scan QR','Simpan soft copy ke ponselmu.']]},
   en:{tap:'Tap the screen to start',howto:'How it works',next:'Next',howmany:'How many prints?',copiesnote:'Every print has the same photos. One strip sheet = 2 strips.',
       pickframe:'Choose a frame',pickfilter:'Choose a filter',filterhint:'One filter for the whole strip',startshoot:'Start shooting',lookhere:'Look at the camera and smile',
-      pickshots:'Pick photos for the frame',pickhint:'Tap a photo, then tap a box in the frame to swap it in.',done:'Done',retake:'Retake 1 box',
+      pickshots:'Pick photos for the frame',pickhint:'Corner numbers show the position in the frame; unnumbered photos are spares. Tap a photo, then tap a box in the frame to swap it in.',done:'Done',retake:'Retake 1 box',
       ready:'Ready to print?',frame:'Frame',copies:'Prints',changefilter:'Change filter',print:'Print',back:'Back',printing:'Printing…',collect:'Collect your print from the slot on the left',
-      qrhint:'Scan for the soft copy. Valid 7 days.',download:'Download soft copy',finish:'Finish',errtitle:'Something went wrong',callstaff:'Please call staff. Your session is saved.',
+      qrhint:'Scan for the soft copy. Valid 7 days.',paytitle:'Pay with QRIS',pay1:'Open your banking or e-wallet app',pay2:'Scan the QR code on this screen',pay3:'Confirm on your phone — this screen continues automatically',payexp:'Valid for',paid:'Payment received',paycashier:'Pay at the counter',payment:'Payment',paidVia:{'qr-scan':'Paid · QRIS','cashier':'Paid · counter','demo':'Paid · demo'},payexpired:'Payment timed out',payexpiredhint:'Tap Back to try again.',download:'Download soft copy',finish:'Finish',errtitle:'Something went wrong',callstaff:'Please call staff. Your session is saved.',
       tapstart:'Tap to start shooting',tapnext:'Tap for the next shot',sheet:'prints',shotOf:(a,b)=>`Shot ${a} of ${b}`,retakeTitle:'Retake',all:'All',photos:'photos',strip:'2×6 strip',card:'4×6 card',
-      spooling:'Sending to printer…',printingN:(n)=>`Printing ${n}…`,doneP:'Done',
+      spooling:'Sending to printer…',printingN:(n)=>`Printing ${n}…`,doneP:'Print finished',
       cards:[['Choose a frame','Frames hold 3, 4, 6 or 8 photos.'],['Pose!','A 3-second timer before every shot.'],['Pick photos','Tap your favourites into the frame.'],['Print','Ready in about 30 seconds.'],['Scan the QR','Save the soft copy to your phone.']]}
 };
 const t = k => I18N[S.lang][k];
 
 /* ---------- State ---------- */
 const S = { lang:'id', copies:1, frame:null, filter:'natural', shots:[], slots:[], retakeUsed:false, retakeSlot:null,
-  stream:null, cameraOn:true, timersOn:true, tapEveryShot:false, price:25000, code:'', composite:null, lastComposite:null, screen:'splash', pillFilter:'all' };
-const DUR = { instructions:30, copies:20, frames:45, filter:20, pick:45, review:15, print:20 };
+  stream:null, cameraOn:true, timersOn:true, tapEveryShot:false, payment:null, price:25000, code:'', composite:null, lastComposite:null, screen:'splash', pillFilter:'all' };
+const DUR = { instructions:30, copies:20, pay:120, frames:45, filter:20, pick:45, review:15, print:20 };
 const STAGE = document.getElementById('stage');
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -469,12 +510,12 @@ function show(id){
   stopTimer(); S.screen=id;
   $$('.screen').forEach(s=>s.classList.toggle('active',s.id===id));
   $('#langtoggle').style.display = id==='splash'?'flex':'none';
-  ({ splash:enterSplash, instructions:enterInstructions, copies:enterCopies, frames:enterFrames, filter:enterFilter, shoot:enterShoot, pick:enterPick, review:enterReview, print:enterPrint })[id]?.();
+  ({ splash:enterSplash, instructions:enterInstructions, copies:enterCopies, pay:enterPay, frames:enterFrames, filter:enterFilter, shoot:enterShoot, pick:enterPick, review:enterReview, print:enterPrint })[id]?.();
 }
 document.addEventListener('click',e=>{ const b=e.target.closest('[data-next]'); if(b) show(b.dataset.next); });
 
 /* ---------- 1 Splash ---------- */
-function enterSplash(){ S.copies=1; S.frame=null; S.filter='natural'; S.shots=[]; S.slots=[]; S.retakeUsed=false; S.retakeSlot=null; S.composite=null; S.pillFilter='all'; stopCamera(); }
+function enterSplash(){ S.copies=1; S.frame=null; S.filter='natural'; S.shots=[]; S.slots=[]; S.retakeUsed=false; S.retakeSlot=null; S.composite=null; S.pillFilter='all'; S.payment=null; stopCamera(); }
 $('#splash').addEventListener('click',e=>{ if(e.target.closest('#corner')||e.target.closest('.langtoggle')) return; show('instructions'); });
 
 /* ---------- 2 Instructions ---------- */
@@ -501,6 +542,46 @@ function enterCopies(){
     b.onclick=()=>{ S.copies=n; $$('.choice').forEach(c=>c.classList.toggle('on',c===b)); }; w.appendChild(b); });
   startTimer(DUR.copies, ()=>show('frames'));
 }
+
+/* ---------- 3b Payment (QRIS mock) ----------
+   REMOTE: the server creates a payment and returns http://<host>/pay/<code>; the phone opens that page
+   (mock e-wallet) and taps Bayar; the server pushes `payment-paid` here. Real QRIS later: the server puts
+   the gateway's QRIS string in `qrText` and the gateway webhook triggers the same `payment-paid`.
+   LOCAL (file://): no server, so the QR is a demo code; use "Bayar di kasir" (PIN) or key P. */
+let payTick=null;
+function enterPay(){
+  const amount=S.copies*S.price;
+  $('#payAmt').textContent=rp(amount); $('#payOk').classList.remove('on'); $('#payCode').textContent='------';
+  drawPayQr('SELFIE-BOOTH-DEMO');
+  if(S.payment && S.payment.status==='pending' && S.payment.amount===amount){ onPaymentCreated(S.payment); }
+  else if(REMOTE && cam.ws && cam.ws.readyState===1){ S.payment=null; wsSend({type:'payment-create', amount, copies:S.copies}); }
+  else { S.payment={code:'DEMO'+String(Math.floor(Math.random()*90+10)), amount, status:'pending', expiresAt:Date.now()+DUR.pay*1000, local:true}; onPaymentCreated(S.payment); }
+  startTimer(DUR.pay, onPayExpired);
+}
+function onPaymentCreated(m){
+  S.payment={code:m.code, url:m.url, qrText:m.qrText, amount:m.amount, status:'pending', expiresAt:m.expiresAt, local:!!m.local};
+  $('#payCode').textContent=m.code; drawPayQr(m.qrText||m.url||('SELFIE-BOOTH-'+m.code));
+  clearInterval(payTick); const tick=()=>{ const left=Math.max(0,Math.round((S.payment.expiresAt-Date.now())/1000)); $('#payExp').textContent=`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; }; tick(); payTick=setInterval(tick,500);
+}
+function drawPayQr(text){
+  const cv=$('#payQr'); try{
+    const q=qrcode(0,'M'); q.addData(text); q.make(); const n=q.getModuleCount(), pad=2; cv.width=cv.height=n+pad*2;
+    const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height); ctx.fillStyle='#2B1F36';
+    for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(q.isDark(r,c)) ctx.fillRect(c+pad,r+pad,1,1);
+  }catch(e){ drawQR(cv,text); }
+}
+function onPaid(via){
+  if(!S.payment||S.payment.status==='paid') return;
+  S.payment.status='paid'; S.payment.via=via||'demo'; clearInterval(payTick); stopTimer();
+  if(S.screen!=='pay') return;
+  $('#payOk').classList.add('on'); setTimeout(()=>{ if(S.screen==='pay') show('frames'); },1600);
+}
+function onPayExpired(){
+  clearInterval(payTick); if(S.payment){ S.payment.status='expired'; if(REMOTE) wsSend({type:'payment-cancel',code:S.payment.code}); }
+  $('#errMsg').textContent=t('payexpired')+' — '+t('payexpiredhint'); show('error');
+}
+function markPaidByStaff(){ if(!S.payment) return; if(REMOTE && !S.payment.local) wsSend({type:'payment-mark-paid', code:S.payment.code}); else onPaid('cashier'); }
+$('#payCashier').onclick=()=>openPin(markPaidByStaff);
 
 /* ---------- 4 Frames ---------- */
 function enterFrames(){
@@ -551,12 +632,15 @@ function connectHost(){
     if(m.type==='ice-host'){ if(cam.pc && cam.pc.remoteDescription) cam.pc.addIceCandidate(m.candidate).catch(()=>{}); else cam.pendingIce.push(m.candidate); }
     if(m.type==='capture-result'){ const w=cam.captureWaiters.shift(); if(w) w(m.image||null); }
     if(m.type==='no-host'||m.type==='no-camera'){ cam.hostOnline = m.type==='no-camera'; teardownPeer(); attachStream(); }
+    if(m.type==='payment-created') onPaymentCreated(m);
+    if(m.type==='payment-paid' && S.payment && m.code===S.payment.code) onPaid(m.via);
+    if(m.type==='payment-expired' && S.payment && m.code===S.payment.code && S.screen==='pay') onPayExpired();
   };
 }
 function teardownPeer(){ if(cam.pc){ cam.pc.close(); cam.pc=null; } S.stream=null; }
 function requestHostCapture(){ // ask the host PC for a full-res still; null after 1.5 s
   return new Promise(res=>{
-    const to=setTimeout(()=>{ const i=cam.captureWaiters.indexOf(fn); if(i>=0) cam.captureWaiters.splice(i,1); res(null); },1500);
+    const to=setTimeout(()=>{ const i=cam.captureWaiters.indexOf(fn); if(i>=0) cam.captureWaiters.splice(i,1); res(null); },3000);
     const fn=img=>{ clearTimeout(to); res(img); };
     cam.captureWaiters.push(fn); wsSend({type:'capture'});
   });
@@ -600,9 +684,10 @@ async function capture(){ // 3:2 canvas, unmirrored (prints read correctly)
   const v=$('#shoot video.live');
   if(REMOTE && S.cameraOn && S.stream){
     const data=await requestHostCapture();
-    if(data){ const im=new Image(); im.src=data; try{ await im.decode(); drawCover(ctx,im,0,0,1080,720); return c; }catch(e){} }
+    if(data){ const im=new Image(); im.src=data; try{ await im.decode(); drawCover(ctx,im,0,0,1080,720); c.source=`host ${im.width}x${im.height}`; console.log('shot from',c.source); return c; }catch(e){} }
+    console.warn('host capture timed out; using live-stream frame');
   }
-  if(S.cameraOn&&S.stream&&v.videoWidth){ drawCover(ctx,v,0,0,1080,720); }   // fall back to a frame of the live video
+  if(S.cameraOn&&S.stream&&v.videoWidth){ drawCover(ctx,v,0,0,1080,720); c.source=`stream ${v.videoWidth}x${v.videoHeight}`; }   // fall back to a frame of the live video
   else { const f=document.createElement('canvas'); drawFake(f,fakeSeed++); drawCover(ctx,f,0,0,1080,720); }
   return c;
 }
@@ -627,7 +712,7 @@ async function enterShoot(){
   if(shooting) return; shooting=true;
   await startCamera(); applyLiveFilter();
   const f=frameOf(S.frame); const n=slotsOf(f); const total = S.retakeSlot!==null ? 1 : n+2;
-  const strip=$('#shotstrip'); strip.innerHTML='';
+  const strip=$('#shotstrip'); strip.innerHTML=''; const cols = total>6?2:1; strip.style.setProperty('--cols',cols); strip.style.setProperty('--w',(cols*140+(cols-1)*10)+'px');
   if(S.retakeSlot===null){ S.shots=[]; for(let i=0;i<total;i++){ strip.insertAdjacentHTML('beforeend',`<div class="slot">${i+1}</div>`); } }
   else strip.insertAdjacentHTML('beforeend',`<div class="slot">1</div>`);
   const count=$('#count'), flash=$('#flash'), hint=$('#shootHint'), arch=$('#shootArch');
@@ -672,7 +757,7 @@ function renderPick(){
   L.slots.forEach((s,i)=>{ const b=document.createElement('button'); b.className='slotbtn'+(selSlot===i?' on':''); b.style.cssText=`left:${s.x*sc}px;top:${s.y*sc}px;width:${s.w*sc}px;height:${s.h*sc}px`;
     b.onclick=()=>{ selSlot=i; if(selShot!==null) place(); else renderPick(); }; wrap.appendChild(b); });
   const g=$('#shotgrid'); g.innerHTML='';
-  S.shots.forEach((sh,i)=>{ const b=document.createElement('button'); const at=S.slots.indexOf(i); b.className=(at>=0?'used':'')+(selShot===i?' on':''); b.dataset.n=at+1;
+  S.shots.forEach((sh,i)=>{ const b=document.createElement('button'); const at=S.slots.indexOf(i); b.className=(at>=0?'used':'spare')+(selShot===i?' on':''); b.dataset.n=at+1; b.dataset.i=i+1;
     b.appendChild(thumbOf(sh)); b.onclick=()=>{ selShot=i; if(selSlot!==null) place(); else renderPick(); }; g.appendChild(b); });
 }
 function place(){ // put selShot into selSlot; if that shot already sits elsewhere, swap
@@ -694,6 +779,7 @@ function renderReview(){
   const cv=$('#reviewCanvas'); cv.width=comp.width; cv.height=comp.height; cv.getContext('2d').drawImage(comp,0,0);
   $('#sumFrame').textContent=`${THEMES[f.theme].name} · ${slotsOf(f)} ${t('photos')}`;
   $('#sumCopies').textContent=`${S.copies} ${t('sheet')}`;
+  $('#sumPaid').textContent = S.payment&&S.payment.status==='paid' ? t('paidVia')[S.payment.via]||t('paidVia').demo : '—';
   $('#sumTotal').textContent=rp(S.copies*S.price);
 }
 $('#printBtn').onclick=()=>show('print');
@@ -735,11 +821,12 @@ $('#langtoggle').onclick=e=>{ const b=e.target.closest('button'); if(!b) return;
 /* ---------- Staff menu: 5 taps on the top-left corner within 3 s, PIN 1234 (or press S) ---------- */
 let taps=[]; let pin='';
 $('#corner').onclick=e=>{ e.stopPropagation(); const now=Date.now(); taps=taps.filter(x=>now-x<3000); taps.push(now); if(taps.length>=5){ taps=[]; openPin(); } };
-document.addEventListener('keydown',e=>{ if(e.key==='s'||e.key==='S') openStaff(); if(e.key==='Escape'){ $('#pinOverlay').classList.remove('on'); $('#staffOverlay').classList.remove('on'); } });
-function openPin(){ pin=''; renderPin(); $('#pinOverlay').classList.add('on'); }
+document.addEventListener('keydown',e=>{ if(e.key==='s'||e.key==='S') openStaff(); if((e.key==='p'||e.key==='P')&&S.screen==='pay') { if(REMOTE&&S.payment&&!S.payment.local) wsSend({type:'payment-mark-paid',code:S.payment.code}); else onPaid('demo'); } if(e.key==='Escape'){ $('#pinOverlay').classList.remove('on'); $('#staffOverlay').classList.remove('on'); } });
+let pinOk=openStaff;
+function openPin(onOk){ pinOk=onOk||openStaff; pin=''; renderPin(); $('#pinOverlay').classList.add('on'); }
 function renderPin(){ $$('#pindots i').forEach((d,i)=>d.classList.toggle('on',i<pin.length)); }
 const pad=$('#pinpad'); ['1','2','3','4','5','6','7','8','9','','0','⌫'].forEach(k=>{ const b=document.createElement('button'); b.textContent=k; if(!k) b.style.visibility='hidden';
-  b.onclick=()=>{ if(k==='⌫') pin=pin.slice(0,-1); else pin+=k; renderPin(); if(pin.length===4){ if(pin==='1234'){ $('#pinOverlay').classList.remove('on'); openStaff(); } else { pin=''; setTimeout(renderPin,250); } } }; pad.appendChild(b); });
+  b.onclick=()=>{ if(k==='⌫') pin=pin.slice(0,-1); else pin+=k; renderPin(); if(pin.length===4){ if(pin==='1234'){ $('#pinOverlay').classList.remove('on'); pinOk(); } else { pin=''; setTimeout(renderPin,250); } } }; pad.appendChild(b); });
 $('#pinCancel').onclick=()=>$('#pinOverlay').classList.remove('on');
 function openStaff(){ $('#tTimers').classList.toggle('on',S.timersOn); $('#tTap').classList.toggle('on',S.tapEveryShot); $('#tCamera').classList.toggle('on',S.cameraOn); $('#priceIn').value=S.price; $('#staffOverlay').classList.add('on'); }
 $('#tTimers').onclick=()=>{ S.timersOn=!S.timersOn; $('#tTimers').classList.toggle('on',S.timersOn); if(!S.timersOn) stopTimer(); };

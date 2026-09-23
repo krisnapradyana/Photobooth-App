@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selfie Booth — Camera host</title>
+<style>
+:root{--ink:#2B1F36;--soft:#6B5F78;--cream:#FFF7F2;--blush:#FFD6E0;--blush-2:#F6B8CA;--lav:#C9B8F5;--mint:#7FD1C0;--danger:#E0507A}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Fredoka","Nunito","Trebuchet MS",system-ui,sans-serif;background:var(--cream);color:var(--ink);padding:28px 32px;min-height:100vh}
+h1{font-size:30px;font-weight:700}
+.lead{color:var(--soft);margin:6px 0 22px;max-width:70ch;line-height:1.4}
+.status{display:inline-flex;align-items:center;gap:10px;background:#fff;border-radius:999px;padding:8px 16px;font-weight:600;box-shadow:0 4px 0 var(--blush-2);margin-bottom:22px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--danger)}
+.dot.ok{background:var(--mint)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:20px}
+.booth{background:#fff;border-radius:22px;padding:16px;box-shadow:0 8px 0 var(--blush)}
+.booth header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.booth h2{font-size:22px}
+.booth .tab{font-size:14px;color:var(--soft);background:var(--cream);padding:4px 10px;border-radius:999px}
+.booth .tab.on{background:var(--mint);color:var(--ink)}
+.view{aspect-ratio:3/2;background:var(--ink);border-radius:14px;overflow:hidden;display:grid;place-items:center;color:#fff;font-size:15px}
+.view video{width:100%;height:100%;object-fit:cover;display:block}
+select{width:100%;margin-top:12px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--blush-2);background:#fff}
+.bar{display:flex;gap:12px;align-items:center;margin:22px 0}
+button{font:inherit;font-size:17px;font-weight:600;border:0;border-radius:999px;padding:12px 24px;background:var(--ink);color:#fff;cursor:pointer}
+button.soft{background:#fff;color:var(--ink);box-shadow:0 4px 0 var(--blush-2)}
+button:disabled{opacity:.4;cursor:default}
+pre{background:#fff;border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.5;max-height:220px;overflow:auto;color:var(--soft);margin-top:10px}
+.note{font-size:14px;color:var(--soft);margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Camera host</h1>
+<p class="lead">This page runs on the booth PC. It opens the webcams plugged into this PC, and streams each one to the tablet that opened <code>/?booth=N</code>. Keep this tab open while the booths are in use.</p>
+<div class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting to server…</span></div>
+
+<div class="bar">
+  <button id="enable">Enable cameras</button>
+  <button class="soft" id="save" disabled>Save booth map</button>
+  <span class="note" id="camCount"></span>
+</div>
+<div class="grid" id="grid"></div>
+<p class="note">Camera labels only appear after you allow camera access once (Enable cameras). Chrome or Edge recommended. Each camera can be assigned to one booth.</p>
+<pre id="log"></pre>
+
+<script>
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+const log = (...a) => { logEl.textContent = `${new Date().toLocaleTimeString()} ${a.join(' ')}\n` + logEl.textContent.slice(0, 6000); };
+
+let ws, booths = {}, devices = [];
+const streams = {};   // booth -> MediaStream
+const pcs = {};       // tabletId -> { pc, booth }
+const tabletBooth = {}; // tabletId -> booth
+
+// ---- server link ----
+function connect(){
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => { send({ type: 'host-hello' }); setStatus(true, 'Connected to server · waiting for tablets'); };
+  ws.onclose = () => { setStatus(false, 'Server offline · retrying'); setTimeout(connect, 2000); };
+  ws.onmessage = async e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'booths') { booths = m.booths; renderGrid(); await openAssigned(); }
+    if (m.type === 'tablet-joined') { tabletBooth[m.tabletId] = m.booth; markTablets(); await offerTo(m.tabletId, m.booth); }
+    if (m.type === 'tablet-left') { closePeer(m.tabletId); delete tabletBooth[m.tabletId]; markTablets(); }
+    if (m.type === 'answer') { const p = pcs[m.tabletId]; if (p) await p.pc.setRemoteDescription(m.sdp); }
+    if (m.type === 'ice-tablet') { const p = pcs[m.tabletId]; if (p) p.pc.addIceCandidate(m.candidate).catch(() => {}); }
+    if (m.type === 'capture') captureFor(m.tabletId, m.booth);
+  };
+}
+const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
+function setStatus(ok, text){ $('#dot').classList.toggle('ok', ok); $('#statusText').textContent = text; }
+
+// ---- cameras ----
+$('#enable').onclick = async () => {
+  try {
+    const tmp = await navigator.mediaDevices.getUserMedia({ video: true }); // unlocks device labels
+    tmp.getTracks().forEach(t => t.stop());
+  } catch (e) { log('Camera permission denied:', e.message); return; }
+  await listDevices(); renderGrid(); await openAssigned(); $('#save').disabled = false;
+};
+async function listDevices(){
+  devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  $('#camCount').textContent = `${devices.length} camera${devices.length === 1 ? '' : 's'} found`;
+  log(`${devices.length} camera(s):`, devices.map(d => d.label || d.deviceId.slice(0, 8)).join(' | '));
+}
+navigator.mediaDevices.addEventListener?.('devicechange', async () => { await listDevices(); renderGrid(); });
+
+async function openAssigned(){
+  for (const [booth, devId] of Object.entries(booths)) {
+    if (!devId) { closeStream(booth); continue; }
+    if (streams[booth] && streams[booth].getVideoTracks()[0]?.getSettings().deviceId === devId) continue;
+    closeStream(booth);
+    try {
+      streams[booth] = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: devId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
+      const v = document.getElementById('v' + booth); if (v) { v.srcObject = streams[booth]; v.play().catch(() => {}); }
+      const st = streams[booth].getVideoTracks()[0].getSettings();
+      log(`booth ${booth}: camera open ${st.width}x${st.height}@${st.frameRate}`);
+      // (re)offer to every tablet sitting in this booth
+      for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) await offerTo(+tid, booth);
+    } catch (e) { log(`booth ${booth}: could not open camera —`, e.message); }
+  }
+}
+function closeStream(booth){ if (streams[booth]) { streams[booth].getTracks().forEach(t => t.stop()); delete streams[booth]; const v = document.getElementById('v' + booth); if (v) v.srcObject = null; } }
+
+// ---- WebRTC to tablets (LAN only: no STUN/TURN needed) ----
+async function offerTo(tabletId, booth){
+  closePeer(tabletId);
+  const stream = streams[booth];
+  if (!stream) { send({ type: 'no-camera', tabletId }); log(`tablet #${tabletId} in booth ${booth}: no camera assigned`); return; }
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  pcs[tabletId] = { pc, booth };
+  stream.getVideoTracks().forEach(t => pc.addTrack(t, stream));
+  pc.onicecandidate = ev => { if (ev.candidate) send({ type: 'ice-host', tabletId, candidate: ev.candidate }); };
+  pc.onconnectionstatechange = () => log(`tablet #${tabletId}: ${pc.connectionState}`);
+  const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+  send({ type: 'offer', tabletId, sdp: pc.localDescription });
+}
+function closePeer(tabletId){ if (pcs[tabletId]) { pcs[tabletId].pc.close(); delete pcs[tabletId]; } }
+
+// ---- full-resolution still for a capture request ----
+async function captureFor(tabletId, booth){
+  const v = document.getElementById('v' + booth);
+  if (!v || !v.videoWidth) { send({ type: 'capture-result', tabletId, image: null }); return; }
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  send({ type: 'capture-result', tabletId, image: c.toDataURL('image/jpeg', 0.92) });
+  log(`booth ${booth}: still captured ${c.width}x${c.height} for tablet #${tabletId}`);
+}
+
+// ---- UI ----
+function renderGrid(){
+  const g = $('#grid'); g.innerHTML = '';
+  Object.keys(booths).sort((a, b) => a - b).forEach(booth => {
+    const el = document.createElement('div'); el.className = 'booth';
+    const opts = ['<option value="">— no camera —</option>'].concat(devices.map(d => `<option value="${d.deviceId}" ${booths[booth] === d.deviceId ? 'selected' : ''}>${d.label || 'Camera ' + d.deviceId.slice(0, 6)}</option>`)).join('');
+    el.innerHTML = `<header><h2>Booth ${booth}</h2><span class="tab" id="t${booth}">no tablet</span></header>
+      <div class="view"><video id="v${booth}" autoplay playsinline muted></video></div>
+      <select id="s${booth}">${opts}</select>`;
+    g.appendChild(el);
+    el.querySelector('select').onchange = e => { booths[booth] = e.target.value || null; $('#save').disabled = false; };
+    if (streams[booth]) { const v = el.querySelector('video'); v.srcObject = streams[booth]; }
+  });
+  markTablets();
+}
+function markTablets(){
+  const counts = {}; Object.values(tabletBooth).forEach(b => counts[b] = (counts[b] || 0) + 1);
+  Object.keys(booths).forEach(b => { const t = document.getElementById('t' + b); if (t) { t.textContent = counts[b] ? `${counts[b]} tablet${counts[b] > 1 ? 's' : ''} live` : 'no tablet'; t.classList.toggle('on', !!counts[b]); } });
+  const n = Object.keys(tabletBooth).length;
+  if (ws && ws.readyState === 1) setStatus(true, n ? `Connected · ${n} tablet${n > 1 ? 's' : ''} streaming` : 'Connected to server · waiting for tablets');
+}
+$('#save').onclick = () => { send({ type: 'set-booths', booths }); $('#save').disabled = true; log('booth map saved'); };
+
+connect();
+</script>
+</body>
+</html>

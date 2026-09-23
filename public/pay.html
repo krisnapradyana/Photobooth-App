@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pembayaran — Selfie Booth</title>
+<style>
+:root{--ink:#2B1F36;--soft:#6B5F78;--mint:#1E9E86;--mint-soft:#CFF1E8;--danger:#E0507A;--bg:#F3F1F7;--brand:#4B3FBF}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;background:var(--bg);font-family:"Fredoka","Nunito",system-ui,-apple-system,sans-serif;color:var(--ink)}
+body{display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+.app{width:100%;max-width:440px;min-height:100vh;display:flex;flex-direction:column}
+.top{background:var(--brand);color:#fff;padding:22px 22px 60px;border-radius:0 0 32px 32px}
+.top .name{font-weight:700;font-size:18px;opacity:.9;letter-spacing:.5px}
+.top .demo{display:inline-block;margin-top:6px;font-size:12px;background:rgba(255,255,255,.2);padding:3px 10px;border-radius:999px}
+.card{background:#fff;margin:-40px 18px 0;border-radius:24px;padding:24px 22px;box-shadow:0 14px 40px rgba(43,31,54,.12)}
+.merchant{display:flex;align-items:center;gap:14px}
+.logo{width:52px;height:52px;border-radius:16px;background:linear-gradient(135deg,#FFD6E0,#C9B8F5);display:grid;place-items:center;font-weight:700;color:#6C57B8;font-size:13px;font-style:italic}
+.merchant b{font-size:19px;display:block}
+.merchant span{color:var(--soft);font-size:14px}
+.qris{margin:18px 0 6px;display:flex;gap:10px;align-items:center;font-size:13px;color:var(--soft)}
+.qris i{font-style:normal;font-weight:700;color:var(--ink);background:#EEE9FF;padding:3px 10px;border-radius:6px;letter-spacing:1px}
+.amount{margin-top:14px;font-size:40px;font-weight:700;letter-spacing:-.5px}
+.amount small{display:block;font-size:14px;color:var(--soft);font-weight:500;margin-bottom:4px}
+.rows{margin-top:16px;border-top:1px dashed #E3DDF0}
+.rows div{display:flex;justify-content:space-between;padding:12px 0;font-size:15px;border-bottom:1px dashed #E3DDF0}
+.rows div span:first-child{color:var(--soft)}
+.actions{margin:auto 18px 24px;display:flex;flex-direction:column;gap:12px;padding-top:24px}
+button{font:inherit;font-size:19px;font-weight:700;border:0;border-radius:999px;padding:18px;background:var(--brand);color:#fff;cursor:pointer;width:100%}
+button:disabled{opacity:.5}
+button.ghost{background:transparent;color:var(--soft);font-weight:600;padding:10px}
+.state{display:none;text-align:center;padding:40px 22px 10px}
+.state.on{display:block}
+.tick{width:96px;height:96px;border-radius:50%;background:var(--mint-soft);display:grid;place-items:center;margin:0 auto 18px;color:var(--mint);font-size:54px;font-weight:700;animation:pop .5s cubic-bezier(.2,1.4,.4,1)}
+.tick.bad{background:#FFE1EA;color:var(--danger)}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+.state h2{font-size:24px}
+.state p{color:var(--soft);margin-top:8px;font-size:15px;line-height:1.4}
+.spin{width:28px;height:28px;border:4px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite;margin:0 auto}
+@keyframes rot{to{transform:rotate(360deg)}}
+.note{font-size:12px;color:var(--soft);text-align:center;padding:0 22px 8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top"><div class="name">Demo Wallet</div><div class="demo">Simulasi pembayaran · tidak ada uang yang dipotong</div></div>
+
+  <div class="card" id="detail">
+    <div class="merchant"><div class="logo">selfie<br>booth</div><div><b id="merchant">Selfie Booth</b><span id="booth">Booth –</span></div></div>
+    <div class="qris"><i>QRIS</i><span>Pembayaran QR · Kode <b id="code">------</b></span></div>
+    <div class="amount"><small>Total pembayaran</small><span id="amount">Rp 0</span></div>
+    <div class="rows"><div><span>Item</span><span id="items">Cetak foto</span></div><div><span>Berlaku sampai</span><span id="expires">–</span></div></div>
+  </div>
+
+  <div class="state" id="ok"><div class="tick">✓</div><h2>Pembayaran berhasil</h2><p>Kembali ke layar booth — sesi kamu sudah lanjut.</p></div>
+  <div class="state" id="bad"><div class="tick bad">!</div><h2 id="badTitle">Kode tidak ditemukan</h2><p id="badText">Minta staf untuk memulai ulang pembayaran di booth.</p></div>
+
+  <div class="actions" id="actions">
+    <button id="pay">Bayar</button>
+    <p class="note">Halaman ini meniru aplikasi e-wallet untuk demo. Pada produk final, QR dibuka langsung oleh aplikasi bank/e-wallet pelanggan.</p>
+  </div>
+</div>
+
+<script>
+const code = (location.pathname.match(/\/pay\/([A-Z0-9]{6})/) || [])[1];
+const $ = s => document.querySelector(s);
+const rp = n => 'Rp ' + Number(n).toLocaleString('id-ID');
+function fail(title, text){ $('#detail').style.display='none'; $('#actions').style.display='none'; $('#badTitle').textContent=title; $('#badText').textContent=text; $('#bad').classList.add('on'); }
+function success(){ $('#actions').style.display='none'; $('#ok').classList.add('on'); }
+async function load(){
+  if(!code) return fail('Tautan tidak valid', 'Scan ulang QR yang ada di layar booth.');
+  const r = await fetch(`/api/pay/${code}`); if(!r.ok) return fail('Kode tidak ditemukan', 'Pembayaran ini sudah tidak aktif. Minta staf memulai ulang di booth.');
+  const p = await r.json();
+  $('#merchant').textContent = p.merchant; $('#booth').textContent = 'Booth ' + String(p.booth).padStart(2,'0');
+  $('#code').textContent = p.code; $('#amount').textContent = rp(p.amount);
+  $('#items').textContent = `${p.copies} lembar cetak foto`;
+  $('#expires').textContent = new Date(p.expiresAt).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
+  $('#pay').textContent = 'Bayar ' + rp(p.amount);
+  if(p.status==='paid') success();
+  else if(p.status!=='pending') fail('Pembayaran tidak aktif', 'Kode ini sudah kedaluwarsa atau dibatalkan. Minta staf memulai ulang di booth.');
+}
+$('#pay').onclick = async ()=>{
+  const b=$('#pay'); b.disabled=true; b.innerHTML='<div class="spin"></div>';
+  await new Promise(r=>setTimeout(r,900)); // feels like a real wallet confirming
+  const r = await fetch(`/api/pay/${code}/confirm`, {method:'POST'});
+  if(r.ok) success(); else fail('Pembayaran gagal', 'Kode sudah kedaluwarsa. Minta staf memulai ulang di booth.');
+};
+load();
+</script>
+</body>
+</html>

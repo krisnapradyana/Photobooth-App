@@ -1,0 +1,107 @@
+# Photobooth-App — project brief for Claude Code
+
+Owner: Krisna (interactive engineer / contractor). Working folder: `E:\Hobby Project\Photobooth-App`.
+This file is the handoff from the planning conversation. Read it fully before changing code.
+
+## What this is
+
+A Korean-style self-service photobooth (reference: Selfie Time, Life4Cuts, Photoism). A tablet in each
+booth runs a kiosk web app; a single PC ("host") owns the cameras and, later, the printers. Current stage:
+a working UI mockup for pitching to client candidates, plus the first real piece of infrastructure —
+the PC streams its webcams to booth tablets over WebRTC.
+
+Full plan and stack (read for anything not covered here):
+- English: https://claude.ai/code/artifact/8e2f71e4-b859-4ea1-82a2-fd8ca2420dbb
+- Indonesian: https://claude.ai/code/artifact/8b163073-fea2-4e72-8955-d3f716779220
+
+## Repo layout
+
+    server.js          Node 20+, dependency: ws. Serves public/, relays WebRTC signaling and capture
+                       requests between tablets and the host page, persists booth→camera map in booths.json.
+    booths.json        { "1": <deviceId|null>, …, "6": … } — written by host.html via the server.
+    public/index.html  Kiosk app (single file, vanilla JS, no build step). Opened by tablets as /?booth=N.
+    public/host.html   Camera host. Runs in Chrome/Edge on the PC at http://localhost:8080/host.html.
+    public/pay.html    Mock e-wallet page opened by the customer's phone from the payment QR (/pay/<code>).
+    public/vendor/qrcode.js  qrcode-generator (MIT). Global `qrcode(typeNumber, ecl)`; used for real QR codes.
+    README.md          Setup/run instructions for humans — keep it in sync with behaviour changes.
+
+Run: `npm install && npm start` → http://localhost:8080. Host page must stay open while booths are in use.
+
+## Architecture (current)
+
+    tablet (index.html?booth=N) ──WS──▶ server.js ◀──WS── host.html (PC, cameras 1..6)
+            ▲                                                  │
+            └──────── WebRTC video for booth N's camera ───────┘
+
+- Tablet browsers cannot see the PC's cameras; the host page opens them with getUserMedia and streams one
+  per tablet. `server.js` only relays messages; media goes PC → tablet directly on the LAN (no STUN/TURN).
+- Message types: `host-hello`, `tablet-hello{booth}`, `booths`, `set-booths`, `tablet-joined/left`,
+  `offer`, `answer`, `ice-host`, `ice-tablet`, `capture`, `capture-result{image}`, `no-host`, `no-camera`.
+- Payment messages (tablet↔server): `payment-create{amount,copies}` → `payment-created{code,url,qrText?,
+  amount,expiresAt}`; `payment-paid{code,via}`; `payment-expired{code}`; `payment-mark-paid{code}` (staff);
+  `payment-cancel{code}`. HTTP: `GET /pay/<code>` (pay.html), `GET /api/pay/<code>`, `POST /api/pay/<code>/confirm`.
+  Provider is `mock` today; real QRIS = gateway string in `qrText` + webhook → `markPaid(code,'qris')`.
+  Payment URL is built from the tablet's `Host` header so the phone reaches the same address.
+- Shutter: tablet sends `capture`; host draws the camera's native frame (e.g. 1920×1080) to a canvas and
+  returns a JPEG data URL. Tablet falls back to a frame of the live stream after 1.5 s, then to a placeholder.
+- If `index.html` is opened as a plain file (no server), it uses the device's own webcam (`REMOTE=false`).
+- The host page is the seed of the "booth agent" from the plan: an agent here means a local background
+  program that drives hardware (camera, printer) on behalf of the tablet — NOT an AI agent.
+
+## Kiosk flow (public/index.html)
+
+Splash → Instructions (5 horizontal cards, 30 s) → Copies 1–4 (20 s) → Pay (QRIS QR, 120 s; cashier
+fallback via PIN, key P for presenters) → Frame (3/4/6/8 photos, 45 s)
+→ Filter (5 presets, live preview, 20 s) → Shoot (tap to start; 3-2-1; shoots slots+2)
+→ Pick shots (tap photo, tap slot to swap; one retake; 45 s) → Review (change filter, 15 s auto-print)
+→ Print + QR (20 s) → Splash. Plus Staff menu (5 taps top-left on splash, PIN 1234, or key `S`) and Error.
+
+Design decisions already made — do not undo without asking:
+- Filter is chosen BEFORE shooting, one filter for the whole strip (kills the post-capture queue problem).
+- "Number of prints" = copies of one composite (1–4), not extra photos. One strip sheet = two 2×6 strips.
+- Every screen after Splash has a countdown with a valid default and auto-advances; timers are enforced.
+- The shoot countdown never starts by itself: user taps first. Default one tap starts the sequence;
+  staff toggle `tapEveryShot` requires a tap per photo.
+- Preview is mirrored (CSS `scaleX(-1)`); captures are NOT mirrored so prints read correctly.
+- Payment happens right after Copies, before shooting (pay before you shoot; Korean-booth convention).
+  Expiry goes to the Error screen with a Back button. Review shows a "Lunas · QRIS/kasir" line.
+- Frames are data: `LAYOUTS` (slot rects at 300 dpi: strips 600×1800, cards 1200×1800), `THEMES`, `FRAMES`.
+  `renderComposite(frame, shots, filterId)` is the single renderer for thumbnails, preview, review and print.
+  `printSheet()` puts two identical strips on a 4×6 with a cut line. `FILTERS` are CSS filter strings used
+  identically in live preview (`style.filter`) and compositing (`ctx.filter`).
+- Copy is bilingual via `I18N` (id/en); Indonesian is primary. Plain verbs, sentence case, no emoji.
+
+Visual identity: pastel Korean-booth look — cream #FFF7F2, blush #FFD6E0, lavender #C9B8F5, mint #7FD1C0,
+butter #FFE29A, ink #2B1F36; Fredoka typeface; marquee bulbs across the top, pink tile band at the bottom,
+arch-shaped live view. Stage is a fixed 1280×800 kiosk scaled to the viewport. Keep this; don't drift to
+generic dashboard styling.
+
+## Conventions
+
+- Keep the kiosk a single self-contained HTML file with no build step until there is a real reason not to.
+- Vanilla JS, no frameworks in the kiosk or host page. Server stays plain Node + `ws`.
+- Test the flow headlessly when you change it: Chromium with `--use-fake-ui-for-media-stream
+  --use-fake-device-for-media-stream`, host page + tablet page in one context (this was done with Playwright).
+- Update README.md whenever setup or behaviour changes. Update this file when architecture decisions change.
+- Ask before adding dependencies, changing message types, or changing the screen order/timers.
+
+## Known gaps / open items
+
+- QR on the print screen is still an illustrative pattern; switch it to `qrcode.js` once `/p/<code>` exists.
+- Payments live in memory (`payments` Map in server.js); move to SQLite with sessions.
+- "Print" downloads a PNG; real printing = write JPEG to DNP hot folder (Windows) from the server.
+- Google Fonts (Fredoka) needs internet; falls back to a system font offline. Consider self-hosting the font.
+- iPad Safari may require HTTPS for WebRTC on a LAN http address; Chrome on iPad works. `mkcert` is the fallback.
+- Identical webcam models show identical labels in Windows; the host page assigns by deviceId, verify by tile.
+- Six 1080p cameras need separate USB controllers, not one hub.
+
+## Next steps (in order)
+
+1. Harden the camera link: reconnect when host reloads, show host/tablet status on both ends, log latency.
+2. Sessions: SQLite on the server (`session` state machine: idle→configuring→shooting→picking→reviewing→
+   printing→done|failed), so a tablet crash or power cut can resume/reprint from the staff menu.
+3. Printing: server writes `print.jpg` per copy into a configurable hot folder; staff Reprint uses the DB.
+4. Frames as JSON files under `public/frames/` served by the server; host/admin page to enable/disable.
+5. Real QR + download page (`/p/<code>`), 7-day expiry.
+6. Real QRIS: Midtrans/Xendit sandbox provider behind the existing `payment-*` messages.
+7. DSLR: replace getUserMedia in the host with a local capture service (Canon EDSDK / gphoto2), same messages.
