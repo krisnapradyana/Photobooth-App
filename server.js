@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { WebSocketServer } = require('ws');
+const dslr = require('./dslr');
 
 const PORT = process.env.PORT || 8080;
 const PUB = path.join(__dirname, 'public');
@@ -47,6 +48,21 @@ const server = http.createServer((req, res) => {
   if (url === '/') url = '/index.html';
   if (url === '/api/status') {
     return json(res, 200, { host: !!host, hostSince, booths, tablets: [...tablets.entries()].map(([ws, t]) => ({ id: ws.id, booth: t.booth, link: t.link || 'unknown', since: t.since })), payments: [...payments.values()].slice(-20) });
+  }
+  // DSLR via digiCamControl (dslr.js). Only the host page on this PC may use these: a tablet must never fire
+  // the shutter directly, it goes through `capture` like every other camera.
+  if (url.startsWith('/api/dslr/')) {
+    const ip = req.socket.remoteAddress || '';
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(ip)) return json(res, 403, { error: 'DSLR API is for the host page on this PC only' });
+    if (url === '/api/dslr/status') return dslr.status().then(s => json(res, 200, s));
+    if (url === '/api/dslr/liveview.jpg') return dslr.liveFrame().then(f => {
+      if (!f) { res.writeHead(503, { 'Cache-Control': 'no-store' }); return res.end(); }
+      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': 'no-store' }); res.end(f.buf);
+    });
+    if (url === '/api/dslr/capture' && req.method === 'POST') return dslr.capture().then(
+      f => { res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': 'no-store', 'X-Dslr-File': encodeURIComponent(f.name), 'X-Dslr-Ms': String(f.ms) }); res.end(f.buf); },
+      e => json(res, 502, { error: e.message }));
+    return json(res, 404, { error: 'unknown DSLR endpoint' });
   }
   // phone opens the QR link -> mock e-wallet page
   let m = url.match(/^\/pay\/([A-Z0-9]{6})$/);
@@ -167,5 +183,6 @@ server.listen(PORT, () => {
   const ips = Object.values(os.networkInterfaces()).flat().filter(i => i.family === 'IPv4' && !i.internal).map(i => i.address);
   log(`Selfie Booth server on port ${PORT}`);
   log(`  camera host (this PC):  http://localhost:${PORT}/host.html`);
+  log(`  DSLR (digiCamControl):  ${dslr.DIGICAM_URL}  (set DIGICAM_URL to change)`);
   ips.forEach(ip => log(`  tablets:                http://${ip}:${PORT}/?booth=1  (…booth=6)`));
 });

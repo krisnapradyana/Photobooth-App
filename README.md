@@ -5,8 +5,10 @@ and streams each one to the tablet of a specific booth over WebRTC. One PC, up t
 
     Photobooth-App/
     ├─ server.js          Node server: static files, WebRTC signaling relay, booth→camera map
+    ├─ dslr.js            Canon DSLR driver (EOS 600D) through digiCamControl's web server
     ├─ booths.json        which camera belongs to which booth (saved from host.html)
     ├─ package.json       one dependency: ws
+    ├─ test/              camera-link.py (Playwright), dslr-driver.js + fake-digicam.js (simulated 600D)
     └─ public/
        ├─ index.html      kiosk app for the tablets  →  http://<pc-ip>:8080/?booth=1
        ├─ host.html       camera host, runs on the PC →  http://localhost:8080/host.html
@@ -87,6 +89,58 @@ no camera), the camera's actual resolution and fps, and the last still (time, si
 `GET /api/status` returns the same for scripts. `python test/camera-link.py` replays all of the above
 (needs `pip install playwright` + `playwright install chromium`).
 
+## Canon DSLR (EOS 600D)
+
+The host can use a Canon DSLR instead of a webcam for a booth. Tablets do not change: they still get a WebRTC
+stream (the camera's live view) and a full-resolution still when the shutter fires.
+
+    host.html ──/api/dslr/*──▶ server.js (dslr.js) ──HTTP──▶ digiCamControl :5513 ──USB (Canon EDSDK)──▶ EOS 600D
+
+- **digiCamControl** (free, Windows, https://digicamcontrol.com) does the USB side with Canon's own SDK. It
+  must run on the booth PC next to `npm start`.
+- **Live view**: the host page polls `/api/dslr/liveview.jpg` (1056×704 on a 600D, 3:2 like the viewfinder),
+  paints it on a canvas and streams that canvas to the tablet like a webcam. The driver starts live view by
+  itself and restarts it after every shot (Canon bodies stop live view to take a photo).
+- **Shutter**: `capture` → host → `POST /api/dslr/capture` → digiCamControl fires, the server waits for the
+  new file and returns the 18 MP JPEG (5184×3456). The host scales it to 2400×1600 and sends it back in
+  `capture-result`. A shot takes about 1–4 s (focus + shutter + USB); the tablet now waits up to 10 s for the
+  host (was 3 s) before falling back to a live-view frame.
+- **Camera lost** (unplugged, switched off, asleep, battery): live view stops → after 5 s, or at once if a
+  shot fails, the host sends `no-camera` to that booth; the shoot screen holds with "Reconnecting camera…",
+  retakes the interrupted shot when the camera is back, and continues.
+- `/api/dslr/*` answers only requests from this PC (403 from the LAN), so a tablet cannot fire the camera directly.
+- One DSLR per PC for now: digiCamControl's live view follows its *selected* camera. Booths set to "Canon DSLR"
+  all share it. Several DSLRs on one PC need our own EDSDK service behind the same `dslr.js` functions.
+
+### Setting up the 600D (when it arrives)
+
+1. Install digiCamControl. Plug the camera in with its mini-USB cable, switch it on, and check it appears in
+   digiCamControl. Close Canon EOS Utility if Windows opens it (only one program can own the camera).
+2. digiCamControl → **Settings → Webserver**: tick **Use web server** and **Allow interaction via web server**,
+   port **5513**. Restart digiCamControl. Check http://localhost:5513/ opens in a browser.
+3. Session settings: transfer **Save to PC only** (or PC + card), file type **JPEG** (Large/Fine). RAW is not used.
+4. On the camera: mode dial **M** (fixed exposure for flash/studio light), lens switch **MF** with focus set once
+   at the booth distance (autofocus in dim light is the most common reason a shot does not fire), auto
+   power-off **Disable**, and a mains adapter (ACK-E8 / dummy battery): live view drains a battery in about an hour.
+5. `npm start`, open the host page, pick **Canon DSLR (EOS 600D via digiCamControl)** for the booth, **Save booth
+   map**. The tile shows live view and fps; under it, the last shot's file name and size on the camera.
+6. If digiCamControl runs on another port or PC: start the server with `DIGICAM_URL`, e.g.
+   `$env:DIGICAM_URL='http://127.0.0.1:5514'; npm start` in PowerShell.
+
+Keep the host tab visible (its own window is fine): Chrome slows timers in hidden tabs, which lowers the
+live-view frame rate.
+
+### Without the camera: simulated 600D
+
+    npm run fake-camera      # simulated digiCamControl + 600D on port 5513 (don't run it with the real app open)
+    npm start                # second terminal; pick "Canon DSLR" for a booth in host.html
+    npm run test:dslr        # driver check against the simulator: 13 cases, no browser needed
+
+The simulator behaves like the real app: live view only after it is started, stops during a shot, `"-"` while
+the file transfers, 1056×704 frames and 5184×3456 stills (as SVG images). `http://127.0.0.1:5513/_sim/unplug`
+and `/_sim/plug` pull and reconnect the camera; `/_sim/slow?ms=12000` makes shots hang.
+Not verified yet on real hardware: exact digiCamControl replies on errors, live-view frame rate, and transfer time.
+
 ## QRIS payment (mock)
 
 Payment sits right after "how many prints", before the frame. The flow is the real one; only the money is fake.
@@ -117,7 +171,7 @@ own bank app then replaces `pay.html`.
   live view to start. By default one tap starts the whole sequence (Korean-booth style); the staff menu has
   "Tap before every shot" to require a tap for each photo.
 - Capture is asynchronous: the shutter asks the host for the still, falls back to a frame from the live
-  stream if the host does not answer within 3 s, and to the placeholder if there is no camera. Each request
+  stream if the host does not answer within 10 s (a DSLR needs 1–4 s), and to the placeholder if there is no camera. Each request
   carries a `reqId` so a late reply can never land on the next shot; the source is logged per shot.
 - Viewfinder, shot strip and pick tiles are an exact 3:2 crop matching the capture; pick tiles are numbered
   with frame-position badges on placed ones.
@@ -146,5 +200,5 @@ own bank app then replaces `pay.html`.
 3. Move `FRAMES` to JSON served by the server so designers add frames without touching code.
 4. Real soft-copy download page (`/p/<code>`) encoded with the same QR encoder now used for payment.
 5. Real QRIS via Midtrans/Xendit sandbox behind the existing `payment-*` messages (see above).
-6. Replace `getUserMedia` in `host.html` with DSLR live view + capture (Canon EDSDK / gphoto2 behind a small
-   local service); keep the same `offer / capture / capture-result` messages.
+6. DSLR: done for one EOS 600D per PC through digiCamControl (see above). Still to do: verify on the real
+   camera, and an own EDSDK service if one PC must drive several DSLRs.

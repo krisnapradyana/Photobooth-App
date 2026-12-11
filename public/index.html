@@ -668,10 +668,10 @@ function connectHost(){
   };
 }
 function teardownPeer(){ if(cam.pc){ cam.pc.close(); cam.pc=null; } S.stream=null; }
-function requestHostCapture(){ // ask the host PC for a full-res still; null after 3 s. reqId keeps a late reply from landing on the next shot.
+function requestHostCapture(){ // ask the host PC for a full-res still; null after 10 s (a DSLR needs 1–4 s for focus + shutter + USB transfer; a webcam answers in ~50 ms). reqId keeps a late reply from landing on the next shot.
   return new Promise(res=>{
     const reqId=++cam.reqSeq; const t0=performance.now();
-    const to=setTimeout(()=>{ delete cam.captureWaiters[reqId]; res(null); },3000);
+    const to=setTimeout(()=>{ delete cam.captureWaiters[reqId]; res(null); },10000);
     cam.captureWaiters[reqId]=img=>{ clearTimeout(to); console.log(`host still #${reqId} in ${Math.round(performance.now()-t0)} ms`); res(img); };
     wsSend({type:'capture', reqId});
   });
@@ -756,9 +756,10 @@ async function enterShoot(){
   else strip.insertAdjacentHTML('beforeend',`<div class="slot">1</div>`);
   const count=$('#count'), flash=$('#flash'), hint=$('#shootHint'), arch=$('#shootArch');
   let gaveUp=false;                          // after one 20 s wait times out, stop waiting for the rest of this sequence (demo without a host)
+  let redo=false;                            // this shot is being repeated because the camera dropped during it: no new tap
   for(let i=0;i<total;i++){
     $('#shootTitle').textContent = S.retakeSlot!==null ? t('retakeTitle') : t('shotOf')(i+1,total);
-    if(i===0 || S.tapEveryShot){            // the timer never starts on its own: the user taps first
+    if((i===0 || S.tapEveryShot) && !redo){ // the timer never starts on its own: the user taps first
       hint.textContent = i===0 ? t('tapstart') : t('tapnext'); hint.classList.add('on');
       await waitTap(arch); hint.classList.remove('on');
       if(S.screen!=='shoot'){ shooting=false; return; }
@@ -775,6 +776,10 @@ async function enterShoot(){
     flash.classList.add('on'); STAGE.classList.add('flashing');
     const shot=await capture();
     await sleep(120); flash.classList.remove('on'); STAGE.classList.remove('flashing');
+    // camera dropped during this very shot (e.g. DSLR unplugged mid-countdown) and only the placeholder came back:
+    // take it again; the hold above waits for the link (and gives up after 20 s, which ends the retrying)
+    redo = REMOTE && S.cameraOn && !gaveUp && cam.hadLive && !shot.source;
+    if(redo){ console.warn(`shot ${i+1}: camera dropped during the shot, taking it again`); i--; continue; }
     if(S.retakeSlot!==null){ S.shots[S.slots[S.retakeSlot]]=shot; }
     else S.shots.push(shot);
     const slot=strip.children[i]; slot.innerHTML=''; slot.appendChild(thumbOf(shot)); slot.classList.add('filled');

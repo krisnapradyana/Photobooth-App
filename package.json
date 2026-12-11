@@ -1,9 +1,13 @@
 {
   "name": "photobooth-app",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Selfie Booth kiosk mockup + booth server (camera host streams PC webcams to booth tablets over WebRTC)",
+  "description": "Selfie Booth kiosk mockup + booth server (camera host streams PC webcams or a Canon DSLR to booth tablets over WebRTC)",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
+  "scripts": {
+    "start": "node server.js",
+    "fake-camera": "node test/fake-digicam.js",
+    "test:dslr": "node test/dslr-driver.js"
+  },
   "dependencies": { "ws": "^8.18.0" }
 }

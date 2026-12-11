@@ -35,7 +35,7 @@ pre{background:#fff;border-radius:14px;padding:14px 16px;font-size:13px;line-hei
 </head>
 <body>
 <h1>Camera host</h1>
-<p class="lead">This page runs on the booth PC. It opens the webcams plugged into this PC, and streams each one to the tablet that opened <code>/?booth=N</code>. Keep this tab open while the booths are in use.</p>
+<p class="lead">This page runs on the booth PC. It opens the webcams plugged into this PC, or the Canon DSLR through digiCamControl, and streams each one to the tablet that opened <code>/?booth=N</code>. Keep this tab open while the booths are in use.</p>
 <div class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting to server…</span></div>
 
 <div class="bar">
@@ -112,10 +112,17 @@ let opening = false;
 async function openAssigned(){
   if (opening) return; opening = true;
   try { for (const booth of Object.keys(booths)) await openBooth(booth); } finally { opening = false; }
+  if (!dslrBooths().length) stopDslr();
 }
 async function openBooth(booth){
   const devId = booths[booth];
   if (!devId) { closeStream(booth); renderMeta(booth); return; }
+  if (devId === DSLR_ID) {
+    if (streams[booth] && !streams[booth].isDslr) closeStream(booth);
+    startDslr();
+    if (dslr.ok && streams[booth] !== dslr.stream) attachDslr(booth); else renderMeta(booth);
+    return;
+  }
   if (streams[booth] && streams[booth].getVideoTracks()[0]?.getSettings().deviceId === devId) return;
   closeStream(booth);
   try {
@@ -140,7 +147,101 @@ async function openBooth(booth){
   // (re)offer to every tablet sitting in this booth
   for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) await offerTo(+tid, booth);
 }
-function closeStream(booth){ if (streams[booth]) { streams[booth].getTracks().forEach(t => t.stop()); delete streams[booth]; const v = document.getElementById('v' + booth); if (v) v.srcObject = null; } }
+// the DSLR stream is shared between booths, so it is only detached here, never stopped
+function closeStream(booth){ if (streams[booth]) { if (!streams[booth].isDslr) streams[booth].getTracks().forEach(t => t.stop()); delete streams[booth]; const v = document.getElementById('v' + booth); if (v) v.srcObject = null; } }
+
+// ---- Canon DSLR (EOS 600D) through digiCamControl ----
+// server.js proxies digiCamControl's web server as /api/dslr/* (see dslr.js). Live-view JPEGs are polled and
+// painted on a canvas; canvas.captureStream() turns that into a normal video track, so tablets get the DSLR
+// over the same WebRTC path as a webcam. The shutter fetches the real 18 MP file and sends a scaled JPEG back
+// in `capture-result`. One DSLR per PC: every booth set to it shares the same stream.
+const DSLR_ID = 'dslr';
+const DSLR_LV = { w: 1056, h: 704 };   // 600D live-view size (3:2, same as the kiosk's viewfinder crop)
+const DSLR_STILL_MAX = 2400;           // long edge of the still sent to the tablet (prints use ≤1200 px per slot)
+const DSLR_LOST_MS = 5000;             // no live-view frame this long (outside a capture) = camera unavailable
+const dslr = { running: false, ok: false, stream: null, canvas: null, ctx: null, lastFrameAt: 0, capturing: false, captureEndedAt: 0,
+               frames: 0, fps: 0, native: null, status: null, statusTimer: null };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dslrBooths = () => Object.keys(booths).filter(b => booths[b] === DSLR_ID);
+async function loadImage(blob){ const url = URL.createObjectURL(blob); const im = new Image(); im.src = url; try { await im.decode(); return im; } finally { URL.revokeObjectURL(url); } }
+function drawCover(ctx, im, w, h){ const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, s = Math.max(w / iw, h / ih); ctx.drawImage(im, (w - iw * s) / 2, (h - ih * s) / 2, iw * s, ih * s); }
+
+function startDslr(){
+  if (dslr.running) return;
+  dslr.running = true; log('DSLR: starting (digiCamControl via server)');
+  if (!dslr.canvas) {
+    dslr.canvas = Object.assign(document.createElement('canvas'), { width: DSLR_LV.w, height: DSLR_LV.h });
+    dslr.ctx = dslr.canvas.getContext('2d');
+    dslr.stream = dslr.canvas.captureStream(30); dslr.stream.isDslr = true;
+  }
+  dslrLoop(); pollDslrStatus();
+}
+function stopDslr(){
+  if (!dslr.running) return;
+  dslr.running = false; clearTimeout(dslr.statusTimer); setDslrOk(false, 'no booth uses the DSLR'); log('DSLR: stopped');
+}
+async function dslrLoop(){
+  let n = 0, t1 = performance.now();
+  while (dslr.running) {
+    const t0 = performance.now();
+    try {
+      const r = await fetch('/api/dslr/liveview.jpg', { cache: 'no-store' });
+      if (r.status === 200) {
+        const im = await loadImage(await r.blob());
+        drawCover(dslr.ctx, im, DSLR_LV.w, DSLR_LV.h);
+        dslr.native = { w: im.naturalWidth, h: im.naturalHeight }; dslr.lastFrameAt = Date.now(); n++;
+        setDslrOk(true);
+      }
+    } catch { /* server restarting; the watchdog below decides when the camera counts as lost */ }
+    const quiet = Date.now() - Math.max(dslr.lastFrameAt, dslr.captureEndedAt);
+    if (dslr.ok && !dslr.capturing && quiet > DSLR_LOST_MS) setDslrOk(false, 'live view stopped');
+    if (performance.now() - t1 > 2000) { dslr.fps = Math.round(n * 1000 / (performance.now() - t1)); n = 0; t1 = performance.now(); dslrBooths().forEach(renderMeta); }
+    await sleep(Math.max(dslr.ok ? 0 : 500, 33 - (performance.now() - t0)));   // ≤30 fps; slow down while waiting
+  }
+}
+async function pollDslrStatus(){
+  if (!dslr.running) return;
+  try { dslr.status = await (await fetch('/api/dslr/status', { cache: 'no-store' })).json(); } catch { dslr.status = null; }
+  dslrBooths().forEach(renderMeta);
+  dslr.statusTimer = setTimeout(pollDslrStatus, 3000);
+}
+function attachDslr(booth){
+  streams[booth] = dslr.stream;
+  const v = document.getElementById('v' + booth); if (v) { v.srcObject = dslr.stream; v.play().catch(() => {}); }
+  delete camErr[booth]; renderMeta(booth);
+  for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) offerTo(+tid, booth);
+}
+function setDslrOk(ok, why){
+  if (dslr.ok === ok) return;
+  dslr.ok = ok;
+  log(ok ? `DSLR: live view up (${dslr.native?.w}×${dslr.native?.h})` : `DSLR: unavailable — ${why}; tablets told, will keep trying`);
+  for (const booth of dslrBooths()) {
+    if (ok) attachDslr(booth);
+    else {
+      closeStream(booth); renderMeta(booth);
+      for (const [tid, b] of Object.entries(tabletBooth)) if (b === booth) { closePeer(+tid); send({ type: 'no-camera', tabletId: +tid }); }
+    }
+  }
+}
+async function dslrStill(){   // -> { dataUrl, w, h, srcW, srcH, file, camMs }
+  dslr.capturing = true;
+  try {
+    const r = await fetch('/api/dslr/capture', { method: 'POST', cache: 'no-store' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    const im = await loadImage(await r.blob());
+    const sw = im.naturalWidth, sh = im.naturalHeight, k = Math.min(1, DSLR_STILL_MAX / Math.max(sw, sh));
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(sw * k), height: Math.round(sh * k) });
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    dslr.captureEndedAt = Date.now();   // live view restarts after a shot: give it a grace period (only after a good shot)
+    return { dataUrl: c.toDataURL('image/jpeg', 0.92), w: c.width, h: c.height, srcW: sw, srcH: sh,
+             file: decodeURIComponent(r.headers.get('X-Dslr-File') || ''), camMs: +r.headers.get('X-Dslr-Ms') || 0 };
+  } catch (e) {
+    // failed shot and no fresh live view either: the camera is gone (unplugged, off, asleep) — tell the tablets now
+    // so the shoot screen holds, instead of letting every further shot fall back to a frozen frame
+    if (Date.now() - dslr.lastFrameAt > 1500) setDslrOk(false, e.message);
+    throw e;
+  } finally { dslr.capturing = false; }
+}
 
 // ---- WebRTC to tablets (LAN only: no STUN/TURN needed) ----
 async function offerTo(tabletId, booth){
@@ -165,6 +266,19 @@ function closePeer(tabletId){ if (pcs[tabletId]) { pcs[tabletId].pc.close(); del
 // ---- full-resolution still for a capture request ----
 async function captureFor(tabletId, booth, reqId){
   const t0 = performance.now();
+  if (booths[booth] === DSLR_ID) {
+    try {
+      const s = await dslrStill();
+      send({ type: 'capture-result', tabletId, reqId, image: s.dataUrl });
+      const ms = Math.round(performance.now() - t0);
+      lastShot[booth] = { at: new Date(), w: s.w, h: s.h, ms, note: `${s.file} · ${s.srcW}×${s.srcH} on camera` }; renderMeta(booth);
+      log(`booth ${booth}: DSLR still ${s.file} ${s.srcW}x${s.srcH} → ${s.w}x${s.h} for tablet #${tabletId} in ${ms} ms (camera ${s.camMs} ms)`);
+    } catch (e) {
+      send({ type: 'capture-result', tabletId, reqId, image: null });   // tablet falls back to a live-view frame
+      log(`booth ${booth}: DSLR capture failed — ${e.message}`);
+    }
+    return;
+  }
   const v = document.getElementById('v' + booth);
   if (!v || !v.videoWidth) { send({ type: 'capture-result', tabletId, reqId, image: null }); log(`booth ${booth}: capture requested but no live video`); return; }
   const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
@@ -180,7 +294,7 @@ function renderGrid(){
   const g = $('#grid'); g.innerHTML = '';
   Object.keys(booths).sort((a, b) => a - b).forEach(booth => {
     const el = document.createElement('div'); el.className = 'booth';
-    const opts = ['<option value="">— no camera —</option>'].concat(devices.map(d => `<option value="${d.deviceId}" ${booths[booth] === d.deviceId ? 'selected' : ''}>${d.label || 'Camera ' + d.deviceId.slice(0, 6)}</option>`)).join('');
+    const opts = ['<option value="">— no camera —</option>', `<option value="${DSLR_ID}" ${booths[booth] === DSLR_ID ? 'selected' : ''}>Canon DSLR (EOS 600D via digiCamControl)</option>`].concat(devices.map(d => `<option value="${d.deviceId}" ${booths[booth] === d.deviceId ? 'selected' : ''}>${d.label || 'Camera ' + d.deviceId.slice(0, 6)}</option>`)).join('');
     el.innerHTML = `<header><h2>Booth ${booth}</h2><span class="tab" id="t${booth}">no tablet</span></header>
       <div class="view"><video id="v${booth}" autoplay playsinline muted></video></div>
       <select id="s${booth}">${opts}</select>
@@ -208,9 +322,17 @@ function markTablets(){
 function renderMeta(booth){
   const el = document.getElementById('m' + booth); if (!el) return;
   const s = streams[booth]?.getVideoTracks()[0]?.getSettings();
-  const cam = booths[booth] ? (s ? `<b>${s.width}×${s.height}</b> @ ${Math.round(s.frameRate || 0)} fps` : `<b style="color:var(--danger)">camera not available</b>${camErr[booth] ? ' · ' + camErr[booth] : ''}`) : 'no camera assigned';
-  const shot = lastShot[booth] ? `last shot <b>${lastShot[booth].at.toLocaleTimeString()}</b> · ${lastShot[booth].w}×${lastShot[booth].h} · ${lastShot[booth].ms} ms` : 'no shots yet';
+  const cam = booths[booth] === DSLR_ID ? dslrMeta() : booths[booth] ? (s ? `<b>${s.width}×${s.height}</b> @ ${Math.round(s.frameRate || 0)} fps` : `<b style="color:var(--danger)">camera not available</b>${camErr[booth] ? ' · ' + camErr[booth] : ''}`) : 'no camera assigned';
+  const shot = lastShot[booth] ? `last shot <b>${lastShot[booth].at.toLocaleTimeString()}</b> · ${lastShot[booth].w}×${lastShot[booth].h} · ${lastShot[booth].ms} ms${lastShot[booth].note ? ' · ' + lastShot[booth].note : ''}` : 'no shots yet';
   el.innerHTML = `${cam}<br>${shot}`;
+}
+function dslrMeta(){
+  const st = dslr.status, esc = t => String(t).replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;');
+  if (dslr.ok) return `<b>Canon DSLR</b> · live view ${dslr.native?.w}×${dslr.native?.h} @ ${dslr.fps} fps${dslr.capturing ? ' · <b>shooting…</b>' : ''}`;
+  const bad = t => `<b style="color:var(--danger)">DSLR not available</b> · ${t}`;
+  if (!st) return bad('waiting for server…');
+  if (!st.reachable) return bad(`digiCamControl not reachable at ${esc(st.url)} — is it running with the web server on?`);
+  return bad(`digiCamControl is up, starting live view…${st.lastError ? ' · ' + esc(st.lastError) : ''}`);
 }
 $('#save').onclick = () => { send({ type: 'set-booths', booths }); $('#save').disabled = true; log('booth map saved'); };
 

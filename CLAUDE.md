@@ -18,13 +18,19 @@ Full plan and stack (read for anything not covered here):
 
     server.js          Node 20+, dependency: ws. Serves public/, relays WebRTC signaling and capture
                        requests between tablets and the host page, persists booth→camera map in booths.json.
-    booths.json        { "1": <deviceId|null>, …, "6": … } — written by host.html via the server.
+    dslr.js            DSLR driver (Canon EOS 600D) over digiCamControl's web server (DIGICAM_URL, default :5513).
+                       server.js exposes it as /api/dslr/{status,liveview.jpg,capture} — loopback only (403 from LAN).
+    booths.json        { "1": <deviceId|"dslr"|null>, …, "6": … } — written by host.html via the server.
     public/index.html  Kiosk app (single file, vanilla JS, no build step). Opened by tablets as /?booth=N.
     public/host.html   Camera host. Runs in Chrome/Edge on the PC at http://localhost:8080/host.html.
     public/pay.html    Mock e-wallet page opened by the customer's phone from the payment QR (/pay/<code>).
     public/vendor/qrcode.js  qrcode-generator (MIT). Global `qrcode(typeNumber, ecl)`; used for real QR codes.
     test/camera-link.py  Headless Playwright check of the camera link (host reload, server restart, unplug,
                        drop mid-shoot). Run it after touching server.js / host.html / connectHost().
+                       Needs `pip install playwright` — not installed on the dev PC as of v0.4.
+    test/fake-digicam.js  Simulated digiCamControl + 600D (`npm run fake-camera`, port 5513) with the real app's
+                       quirks; /_sim/unplug|plug|slow?ms= hooks. test/dslr-driver.js (`npm run test:dslr`)
+                       checks dslr.js against it, plain Node.
     README.md          Setup/run instructions for humans — keep it in sync with behaviour changes.
 
 Run: `npm install && npm start` → http://localhost:8080. Host page must stay open while booths are in use.
@@ -54,8 +60,17 @@ Run: `npm install && npm start` → http://localhost:8080. Host page must stay o
   Provider is `mock` today; real QRIS = gateway string in `qrText` + webhook → `markPaid(code,'qris')`.
   Payment URL is built from the tablet's `Host` header so the phone reaches the same address.
 - Shutter: tablet sends `capture{reqId}`; host draws the camera's native frame (e.g. 1920×1080) to a canvas and
-  returns a JPEG data URL. Tablet falls back to a frame of the live stream after 3 s, then to a placeholder.
-  `reqId` stops a late reply from landing on the next shot; the source is logged per shot (`shot.source`).
+  returns a JPEG data URL. Tablet falls back to a frame of the live stream after 10 s (was 3 s; raised for the
+  DSLR), then to a placeholder. `reqId` stops a late reply from landing on the next shot; the source is logged
+  per shot (`shot.source`). If a shot comes back as the placeholder after the tablet has been live (camera
+  dropped during that shot), the shoot loop retakes it once the link is back, without a new tap (`redo`).
+- DSLR (v0.4): booth value `"dslr"` in booths.json. host.html polls /api/dslr/liveview.jpg into a 1056×704
+  canvas → `captureStream(30)` → same WebRTC path as a webcam (one shared stream; one DSLR per PC because
+  digiCamControl's live view follows its selected camera). Shutter: POST /api/dslr/capture → dslr.js fires
+  `slc=capture`, polls `lastcaptured` (`-` while transferring) up to 9 s, downloads `/image/<name>`; host scales
+  to 2400 px long edge for `capture-result`. Camera lost = no frame for 5 s outside a capture, or a failed shot
+  with no fresh frame → `no-camera` to the booth's tablets; back on the first frame → re-offer. No new message
+  types. Not yet verified on the real camera (it was on order when this was written).
 - Framing: viewfinder is an exact 3:2 crop matching capture (the arch mask was dropped from the viewfinder);
   shot strip and pick tiles are 3:2; pick tiles are numbered (#n) with frame-position badges on placed ones;
   Selesai/retake buttons are anchored; the printer status label lives in the staff menu.
@@ -120,4 +135,7 @@ generic dashboard styling.
 4. Frames as JSON files under `public/frames/` served by the server; host/admin page to enable/disable.
 5. Real QR + download page (`/p/<code>`), 7-day expiry.
 6. Real QRIS: Midtrans/Xendit sandbox provider behind the existing `payment-*` messages.
-7. DSLR: replace getUserMedia in the host with a local capture service (Canon EDSDK / gphoto2), same messages.
+7. DSLR: first slice done in v0.4 (EOS 600D via digiCamControl, simulator-tested). Remaining: verify on the
+   real 600D (error replies, live-view fps, transfer time), and an own EDSDK service for several DSLRs per PC.
+   The kiosk still draws every shot into a 1080×720 canvas (`capture()`), so DSLR resolution is mostly lost
+   before compositing — raise that before relying on DSLR print quality.
